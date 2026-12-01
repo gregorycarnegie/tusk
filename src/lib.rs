@@ -1,5 +1,6 @@
 pub mod batch;
 pub mod card_fields;
+pub mod card_tools;
 pub mod manage;
 pub mod net2;
 pub mod people;

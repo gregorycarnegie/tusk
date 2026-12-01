@@ -1256,6 +1256,9 @@ def designing_a_net2_card(b: Browser):
     def change(id, value, event='change'):
         b.js(f"$('{id}').value = {json.dumps(value)}; $('{id}').dispatchEvent(new Event('{event}'))")
 
+    def background(index):
+        return b.js(f"return getComputedStyle($('designer-art').querySelector('[data-layer=\"{index}\"]')).backgroundColor")
+
     b.cdp('Emulation.setDeviceMetricsOverride', {
         'width': 1100, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False,
     })
@@ -1275,6 +1278,8 @@ def designing_a_net2_card(b: Browser):
                 <Property name="LocationX" value="5"/><Property name="LocationY" value="5"/>
                 <Property name="Width" value="40"/><Property name="Height" value="8"/>
                 <Property name="Text" value="Badge &amp; title"/>
+                <Property name="FontSize" value="13.5"/>
+                <Property name="BackColour" value="-2146290602"/>
             </DisplayItem>
         </DisplayItems></CardDocument>''')
     b.wait_contains('designer-notice', 'limited preview')
@@ -1285,6 +1290,28 @@ def designing_a_net2_card(b: Browser):
     assert b.js("return $('designer-text').value") == 'Badge & title'
     b.click('designer-edit-properties')
     b.wait("!$('designer-context').matches(':popover-open') && document.activeElement.id === 'designer-properties'")
+    picker = "$('designer-font-size')"
+    assert b.js(f"return [...{picker}.options].filter(option => !option.disabled).map(option => Number(option.value))") == [
+        6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 36, 48, 72,
+    ]
+    assert b.js(f"return {picker}.selectedOptions[0].textContent") == '13.5'
+    change('designer-font-size', '24')
+    assert b.js(f"return {picker}.value") == '24'
+    b.click('designer-undo')
+    assert b.js(f"return {picker}.selectedOptions[0].textContent") == '13.5'
+    assert b.text('designer-color-label') == 'Text colour'
+    b.shown('designer-background-option')
+    b.shown('designer-transparent-option')
+    assert b.js("return $('designer-background').value") == '#123456'
+    assert background(2) == 'rgba(18, 52, 86, 0.5)'
+    change('designer-background', '#e5c08b')
+    assert background(2) == 'rgba(229, 192, 139, 0.5)'
+    b.click('designer-transparent')
+    assert background(2) == 'rgba(229, 192, 139, 0)'
+    b.click('designer-undo')
+    assert background(2) == 'rgba(229, 192, 139, 0.5)'
+    b.click('designer-redo', 'designer-transparent')
+    assert background(2) == 'rgb(229, 192, 139)'
     title = 'Élodie & <style> – 留'
     change('designer-text', title)
     b.wait_text('designer-art', title)
@@ -1328,27 +1355,33 @@ def designing_a_net2_card(b: Browser):
     assert b.js("return $('designer-width').value") == '60'
     assert abs(float(b.js("return $('designer-height').value")) - 12) < .001
     b.click('designer-aspect')
-    change('designer-kind', 'name')
-    b.click('designer-add')
+    b.click('designer-tool-name', 'designer-add')
+    assert b.js(f"return {picker}.value") == '10'
+    change('designer-font-size', '22')
+    assert b.js("return $('designer-transparent').checked")
+    change('designer-background', '#283c50')
+    assert background(3) == 'rgb(40, 60, 80)'
+    assert not b.js("return $('designer-transparent').checked")
+    b.click('designer-transparent')
+    assert background(3) == 'rgba(40, 60, 80, 0)'
     change('designer-field', 'last')
     change('designer-last', 'Sample only', 'input')
     b.wait_contains('designer-art', 'Sample only')
     b.click('designer-backward')
-    b.wait("$('designer-layers').value === '2'")
+    b.wait("$('designer-layers').dataset.selected === '2'")
 
     png = ('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMB/'
            '6X3lS8AAAAASUVORK5CYII=')
     image_files = f'[[Uint8Array.from(atob({json.dumps(png)}), ch => ch.charCodeAt(0)), "logo.png"]]'
-    change('designer-kind', 'image')
-    b.click('designer-add')
+    b.click('designer-tool-image', 'designer-add')
+    assert b.js("return $('designer-background-option').hidden && $('designer-transparent-option').hidden")
     b.choose_files('designer-image-file', image_files)
     b.wait("$('designer-art').querySelector('img')?.naturalWidth === 1")
     b.click('designer-undo')
     b.wait("!$('designer-art').querySelector('img')")
     b.click('designer-redo')
     b.wait("$('designer-art').querySelector('img')?.naturalWidth === 1")
-    change('designer-kind', 'photo')
-    b.click('designer-add')
+    b.click('designer-tool-photo', 'designer-add')
     b.choose_files('designer-photo-file', image_files)
     b.wait("Array.from($('designer-art').querySelectorAll('img')).filter(img => img.naturalWidth === 1).length === 2")
     b.click('designer-delete')
@@ -1367,18 +1400,25 @@ def designing_a_net2_card(b: Browser):
     properties = [{p.attrib['name']: p.attrib['value'] for p in layer} for layer in root.find('DisplayItems')]
     assert properties[1]['VendorExtension'] == 'keep'
     assert properties[2]['LiveFormat'] == '300014'
+    assert properties[2]['FontSize'] == '22'
+    assert int(properties[2]['BackColour']) == 0x283c50
     assert properties[3]['Text'] == title
+    assert properties[3]['FontSize'] == '13.5'
+    assert int(properties[3]['BackColour']) == 0xffe5c08b - (1 << 32)
     assert float(properties[3]['LocationX']) > 5 and float(properties[3]['Width']) == 60
     assert abs(float(properties[3]['Height']) - 12) < .001
     asset = root.find('./Images/Image')
     assert asset.attrib['Id'] == properties[4]['ImageId'] and asset.text == png
     assert 'Sample only' not in raw.decode('utf-16')
     b.click('designer-new')
-    b.wait("$('designer-layers').options.length === 1")
+    b.wait("$('designer-layers').children.length === 1")
 
     encoded = json.dumps(base64.b64encode(raw).decode())
     b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "reopened.xml"]]')
     b.wait_contains('designer-art', title)
+    assert background(2) == 'rgba(40, 60, 80, 0)' and background(3) == 'rgb(229, 192, 139)'
+    b.click('designer-layer-2')
+    assert b.js(f"return {picker}.value") == '22'
     b.js('window.scrollTo(0, 0)')
     b.fits_desktop_and_phone('designer', 950)
 
@@ -1395,7 +1435,7 @@ def round_trip_net2_templates(b: Browser, directory: Path):
         original = ET.fromstring(raw.decode('utf-16' if raw.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'))
         b.cdp('DOM.setFileInputFiles', {'nodeId': picker, 'files': [str(file.resolve())]})
         b.wait(f"$('designer-name').value === {json.dumps(file.stem)}")
-        b.wait(f"$('designer-layers').length === {len(original.find('DisplayItems'))}")
+        b.wait(f"$('designer-layers').children.length === {len(original.find('DisplayItems'))}")
         assets = {image.attrib['Id'] for image in original.findall('./Images/Image')}
         image_count = sum(p.attrib['value'] in assets for p in original.findall(
             "./DisplayItems/DisplayItem/Property[@name='ImageId']"))
@@ -1426,10 +1466,9 @@ def designing_net2_photo_corners(b: Browser):
 
     b.click('designer-tab', 'designer-new')
     b.shown('designer-tool')
-    b.wait("$('designer-layers').options.length === 1")
+    b.wait("$('designer-layers').children.length === 1")
     change('designer-color', '#e5c08b')
-    change('designer-kind', 'photo')
-    b.click('designer-add')
+    b.click('designer-tool-photo', 'designer-add')
     assert b.js("return $('designer-corner-fill').value") == '#e5c08b'
     change('designer-corner-style', 'rounded')
     change('designer-corner-size', '3.25')
@@ -1463,8 +1502,8 @@ def designing_net2_photo_corners(b: Browser):
     encoded = json.dumps(base64.b64encode(raw).decode())
     b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "corners-reopened.xml"]]')
     b.wait("$('designer-name').value === 'corners-reopened'")
-    assert b.js("return $('designer-layers').options.length") == 2
-    change('designer-layers', '1')
+    assert b.js("return $('designer-layers').children.length") == 2
+    b.js("document.querySelector('#designer-layers [data-index=\"1\"]').click()")
     assert b.js("return $('designer-corner-style').value") == 'chamfered'
     assert pixels()[2] == [64, 81, 106, 255]
     assert b.js("return document.querySelector('[data-corners-for]').src.split(',')[1]") == preview
@@ -1495,19 +1534,19 @@ def exporting_stock_net2_toolbox_items(b: Browser):
         expected.append((key, f'Field{index}_{100 if index <= 2 else 50}', None, str(2960 + index)))
 
     b.click('designer-new')
-    b.wait("$('designer-layers').length === 1")
+    b.wait("$('designer-layers').children.length === 1")
     b.js(f"""const choose = (id, value) => {{
             $(id).value = value;
             $(id).dispatchEvent(new Event('change'));
         }};
         choose('designer-name', 'net2-toolbox');
-        choose('designer-kind', 'name');
+        $('designer-tool-name').click();
         for (const key of {json.dumps([row[0] for row in expected])}) {{
             $('designer-add').click();
             choose('designer-field', key);
         }}
         for (const kind of ['ellipse', 'rectangle', 'blank']) {{
-            choose('designer-kind', kind);
+            $('designer-tool-' + kind).click();
             $('designer-add').click();
         }}
     """)
@@ -1530,7 +1569,7 @@ def exporting_stock_net2_toolbox_items(b: Browser):
     encoded = json.dumps(base64.b64encode(raw).decode())
     b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "toolbox-reopened.xml"]]')
     b.wait("$('designer-name').value === 'toolbox-reopened'")
-    assert b.js("return $('designer-layers').length") == len(layers)
+    assert b.js("return $('designer-layers').children.length") == len(layers)
     assert 'Ellipse' in b.text('designer-layers') and 'Blank area' in b.text('designer-layers')
 
 
@@ -1539,10 +1578,9 @@ def previewing_live_net2_data_in_designer(b: Browser):
         b.js(f"$('{id}').value = {json.dumps(value)}; $('{id}').dispatchEvent(new Event('change'))")
 
     b.click('designer-new')
-    b.wait("$('designer-layers').length === 1")
+    b.wait("$('designer-layers').children.length === 1")
     change('designer-name', 'live-preview')
-    change('designer-kind', 'name')
-    b.click('designer-add', 'designer-add')
+    b.click('designer-tool-name', 'designer-add', 'designer-add')
     change('designer-field', 'position')
     b.click('designer-add')
     change('designer-field', 'personnel')
@@ -1550,8 +1588,7 @@ def previewing_live_net2_data_in_designer(b: Browser):
                 'telephone', 'extension', 'fax', 'alarm', 'anti-passback', 'email', 'address-1'):
         b.click('designer-add')
         change('designer-field', key)
-    change('designer-kind', 'photo')
-    b.click('designer-add')
+    b.click('designer-tool-photo', 'designer-add')
     sample = b.text('designer-art')
 
     b.js("""net2.calls = []; net2.edited[8] = {
@@ -1599,6 +1636,159 @@ def previewing_live_net2_data_in_designer(b: Browser):
     b.wait_text('designer-art', sample)
 
 
+def editing_multiple_layers(b: Browser):
+    def select_layer(index, **modifiers):
+        event = json.dumps({'bubbles': True, **modifiers})
+        b.js(f"$('designer-layer-{index}').dispatchEvent(new MouseEvent('click', {event}))")
+
+    def selected():
+        return b.js("return [...$('designer-layers').querySelectorAll('[aria-selected=true]')]"
+                    ".map(row => Number(row.dataset.index))")
+
+    def key(name, **modifiers):
+        event = json.dumps({'key': name, 'bubbles': True, 'cancelable': True, **modifiers})
+        b.js(f"(document.activeElement || window).dispatchEvent(new KeyboardEvent('keydown', {event}))")
+
+    def x(index):
+        return b.js(f"return parseFloat(document.querySelector('[data-layer=\"{index}\"]').style.left) * 85.6 / 100")
+
+    def position(index):
+        left, top = b.js(f"""const {{left, top}} = $('designer-art').querySelector('[data-layer="{index}"]').style;
+            return [parseFloat(left) * 85.6 / 100, parseFloat(top) * 53.98 / 100]""")
+        return round(left, 3), round(top, 3)
+
+    def pointer(index, dx=0, modifiers=0):
+        x, y = b.js(f"""const node = document.querySelector('[data-layer="{index}"]');
+            const r = node.getBoundingClientRect();
+            const x = r.left + r.width / 2, y = r.top + r.height / 2;
+            if (document.elementFromPoint(x, y)?.closest('[data-layer]') !== node) throw Error('Layer is obscured');
+            return [x, y]""")
+        for kind, offset, buttons in [('mousePressed', 0, 1), ('mouseMoved', dx, 1), ('mouseReleased', dx, 0)]:
+            b.cdp('Input.dispatchMouseEvent', {'type': kind, 'button': 'left', 'buttons': buttons,
+                                               'clickCount': 1, 'x': x + offset, 'y': y, 'modifiers': modifiers})
+
+    b.cdp('Emulation.setDeviceMetricsOverride', {
+        'width': 1100, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False,
+    })
+    b.js('window.confirm = () => true')
+    b.click('designer-new', 'designer-add', 'designer-add', 'designer-add')
+    for index, (left, top, width, height) in enumerate([(8, 12, 12, 6), (30, 17, 8, 8), (52, 24, 16, 10)], 1):
+        select_layer(index)
+        for field, value in [('x', left), ('y', top), ('width', width), ('height', height)]:
+            b.js(f"$('designer-{field}').value = {value}; $('designer-{field}').dispatchEvent(new Event('change'))")
+
+    select_layer(1)
+    select_layer(3, ctrlKey=True)
+    assert selected() == [3, 1]
+    select_layer(1, shiftKey=True)
+    assert selected() == [3, 2, 1]
+    b.js("$('designer-layers').focus()")
+    key('ArrowUp', ctrlKey=True)
+    key(' ', ctrlKey=True)
+    assert selected() == [3, 1]
+    b.js("$('designer-card').scrollIntoView({block: 'center'})")
+    pointer(2, modifiers=2)  # Ctrl
+    assert selected() == [3, 2, 1]
+    pointer(2, modifiers=4)  # Cmd
+    assert selected() == [3, 1]
+    assert b.text('designer-selected') == '2 layers selected'
+    assert b.js("return $('designer-selection').hidden && $('designer-selection-group').children.length === 2")
+
+    assert b.js("return $('designer-alignment').getAttribute('aria-label')") == 'Align to selection'
+    for edge, first, last in [
+        ('left', (8, 12), (8, 24)), ('center', (32, 12), (30, 24)), ('right', (56, 12), (52, 24)),
+        ('top', (8, 12), (52, 12)), ('middle', (8, 20), (52, 18)), ('bottom', (8, 28), (52, 24)),
+    ]:
+        b.click(f'designer-align-{edge}')
+        assert (position(1), position(2), position(3)) == (first, (30, 17), last), edge
+        b.click('designer-undo')
+        assert (position(1), position(3), selected()) == ((8, 12), (52, 24), [3, 1])
+
+    pointer(1, dx=27)
+    assert x(1) > 8 and abs(x(3) - x(1) - 44) < .001 and abs(x(2) - 30) < .001
+    b.click('designer-undo')
+    assert abs(x(1) - 8) < .001 and selected() == [3, 1]
+    b.js("$('designer-layer-3').querySelector('[data-lock]').click()")
+    b.click('designer-align-right')
+    assert (position(1), position(3)) == ((56, 12), (52, 24))
+    b.click('designer-undo')
+    key('ArrowRight', shiftKey=True)
+    key('ArrowRight', shiftKey=True)
+    assert abs(x(1) - 10) < .001 and abs(x(3) - 52) < .001
+    key('z', ctrlKey=True)
+    assert abs(x(1) - 8) < .001 and selected() == [3, 1]
+
+    key('j', ctrlKey=True)
+    assert selected() == [5, 2] and abs(x(2) - 9) < .001 and abs(x(5) - 53) < .001
+    key('Delete')
+    assert b.js("return $('designer-layers').children.length") == 4
+    key('z', ctrlKey=True)
+    assert selected() == [5, 2]
+    key('a', ctrlKey=True)
+    assert selected() == [5, 4, 3, 2, 1]
+    key('Escape')
+    assert selected() == [0]
+
+
+def editing_layers_on_the_canvas(b: Browser):
+    def key(name, code='', ctrl=False, shift=False):
+        b.js(f"""window.dispatchEvent(new KeyboardEvent('keydown', {{key: {json.dumps(name)},
+            code: {json.dumps(code)}, ctrlKey: {json.dumps(ctrl)}, shiftKey: {json.dumps(shift)}, cancelable: true}}))""")
+
+    def drag(start, end):
+        """Press at one fraction of the card and release at another."""
+        rect = b.js("const r = $('designer-card').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]")
+        (x0, y0), (x1, y1) = [(rect[0] + rect[2] * fx, rect[1] + rect[3] * fy) for fx, fy in (start, end)]
+        for kind, x, y, buttons in [('mousePressed', x0, y0, 1), ('mouseMoved', x1, y1, 1),
+                                    ('mouseReleased', x1, y1, 0)]:
+            b.cdp('Input.dispatchMouseEvent', {'type': kind, 'button': 'left', 'buttons': buttons,
+                                               'clickCount': 1, 'x': x, 'y': y})
+
+    def value(id):
+        return float(b.js(f"return $('{id}').value"))
+
+    b.cdp('Emulation.setDeviceMetricsOverride', {
+        'width': 1100, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False,
+    })
+    b.js('window.confirm = () => true')
+    b.click('designer-new')
+    b.wait("$('designer-layers').children.length === 1")
+    b.js("$('designer-card').scrollIntoView({block: 'center'})")
+    b.click('designer-tool-rectangle')
+    assert b.js("return $('designer-stage').dataset.tool") == 'rectangle'
+    drag((.2, .2), (.6, .7))
+    b.wait("$('designer-layers').children.length === 2")
+    assert 'Rectangle' in b.text('designer-layers')
+    assert b.js("return $('designer-tool-move').getAttribute('aria-pressed')") == 'true'
+    assert abs(value('designer-width') - 85.6 * .4) < .5
+    assert abs(value('designer-height') - 53.98 * .5) < .5
+    x = value('designer-x')
+    key('j', ctrl=True)
+    b.wait("$('designer-layers').children.length === 3")
+    assert abs(value('designer-x') - (x + 1)) < .001
+    key('ArrowRight', shift=True)
+    key('ArrowRight', shift=True)
+    assert abs(value('designer-x') - (x + 3)) < .001
+    key('z', ctrl=True)
+    assert abs(value('designer-x') - (x + 1)) < .001, 'nudges in a row undo as one step'
+    b.click('designer-align-left')
+    assert value('designer-x') == 0
+    assert b.js("return $('designer-alignment').getAttribute('aria-label')") == 'Align to card'
+    b.js("""document.querySelector('#designer-layers [data-lock="2"]').click()""")
+    assert b.js("return $('designer-lock').checked && $('designer-align-left').disabled")
+    key('Delete')
+    b.wait("$('designer-layers').children.length === 2")
+    b.click('designer-tool-text')
+    drag((.1, .1), (.1, .1))
+    b.wait("!$('designer-inline').hidden && document.activeElement.id === 'designer-inline'")
+    b.js("""const field = $('designer-inline');
+        field.value = 'Typed on the card';
+        field.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));""")
+    b.wait_contains('designer-art', 'Typed on the card')
+    assert 'Typed on the card' in b.text('designer-layers')
+    assert b.js("return $('designer-inline').hidden")
+
+
 SCENARIOS = [
     reading_and_copying_a_card,
     batch_assign_from_a_spreadsheet,
@@ -1616,6 +1806,8 @@ SCENARIOS = [
     designing_net2_photo_corners,
     exporting_stock_net2_toolbox_items,
     previewing_live_net2_data_in_designer,
+    editing_multiple_layers,
+    editing_layers_on_the_canvas,
     unplugging_and_browsers_without_webhid,
 ]
 

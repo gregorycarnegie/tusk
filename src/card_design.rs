@@ -654,6 +654,19 @@ impl Template {
             .unwrap();
     }
 
+    /// Copy a layer, with its corner settings, into the slot above it.
+    pub fn duplicate(&mut self, index: u32) -> u32 {
+        let layer = self.layer(index).unwrap();
+        let copy = Layer(layer.0.clone_node_with_deep(true).unwrap().unchecked_into());
+        self.items
+            .insert_before(&copy.0, layer.0.next_sibling().as_ref())
+            .unwrap();
+        if let Some(settings) = self.corners(&layer) {
+            self.set_corners(&copy, Some(settings));
+        }
+        index + 1
+    }
+
     pub fn delete(&mut self, index: u32) {
         let layer = self.layer(index).unwrap();
         self.set_corners(&layer, None);

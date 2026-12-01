@@ -1121,23 +1121,245 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
             </fieldset>
             <p id="designer-notice" class="notice" role="status" hidden=""></p>
             <div class="designer-workspace">
+                <fieldset
+                    id="designer-tools"
+                    class="designer-tools panel"
+                    aria-label="Tools"
+                >
+                    for tool in tusk::card_tools::TOOLS {
+                        <button
+                            id=(tool.id)
+                            type="button"
+                            class="designer-icon"
+                            data-tool=(tool.key)
+                            title=(tool.title)
+                            aria-label=(tool.title)
+                            aria-pressed="false"
+                        >
+                            <svg
+                                viewBox="0 0 24 24"
+                                aria-hidden="true"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.8"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            >
+                                <path d=(tool.icon)></path>
+                            </svg>
+                        </button>
+                    }
+                </fieldset>
                 <div class="designer-preview panel">
-                    <div class="designer-preview-head">
-                        <h2 class="pane-title">"Preview"</h2>
-                        <span id="designer-size"></span>
-                    </div>
-                    <div class="designer-stage">
+                    <fieldset
+                        id="designer-options"
+                        class="designer-options"
+                        aria-label="Layer options"
+                    >
+                        <div
+                            id="designer-alignment"
+                            class="designer-group"
+                            role="group"
+                            aria-label="Align to card"
+                        >
+                            for (key, id, title, icon) in tusk::card_tools::ALIGN {
+                                <button
+                                    id=(id)
+                                    type="button"
+                                    class="designer-icon"
+                                    data-align=(key)
+                                    title=(title)
+                                    aria-label=(title)
+                                >
+                                    <svg
+                                        viewBox="0 0 24 24"
+                                        aria-hidden="true"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        stroke-width="1.8"
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
+                                    >
+                                        <path d=(icon)></path>
+                                    </svg>
+                                </button>
+                            }
+                        </div>
+                        <div id="designer-font-options" class="designer-group">
+                            <label class="designer-option" title="Font">
+                                <span class="designer-sr-only">"Font"</span>
+                                <input
+                                    id="designer-font"
+                                    class="designer-font"
+                                    type="text"
+                                    maxlength="100"
+                                    list="designer-fonts"
+                                >
+                            </label>
+                            <datalist id="designer-fonts">
+                                for font in [
+                                    "Arial",
+                                    "Calibri",
+                                    "Segoe UI",
+                                    "Tahoma",
+                                    "Verdana",
+                                    "Georgia",
+                                    "Times New Roman",
+                                    "Courier New",
+                                ] {
+                                    <option value=(font)></option>
+                                }
+                            </datalist>
+                            <label class="designer-option" title="Font size in points">
+                                <select
+                                    id="designer-font-size"
+                                    class="designer-font-size"
+                                    aria-label="Font size (pt)"
+                                >
+                                    <option
+                                        id="designer-font-size-imported"
+                                        value=""
+                                        disabled=""
+                                        hidden=""
+                                    ></option>
+                                    for size in tusk::card_tools::FONT_SIZES {
+                                        <option value=(size)>(size)</option>
+                                    }
+                                </select>
+                                <span aria-hidden="true">"pt"</span>
+                            </label>
+                            <div
+                                class="designer-toggles"
+                                role="group"
+                                aria-label="Font style"
+                            >
+                                for (id, letter, title) in [
+                                    ("designer-bold", "B", "Bold"),
+                                    ("designer-italic", "I", "Italic"),
+                                    ("designer-underline", "U", "Underline"),
+                                ] {
+                                    <label class="designer-toggle" title=(title)>
+                                        <input id=(id) type="checkbox" aria-label=(title)>
+                                        <span aria-hidden="true">(letter)</span>
+                                    </label>
+                                }
+                            </div>
+                            <label class="designer-option" title="Text alignment">
+                                <span class="designer-sr-only">"Text alignment"</span>
+                                <select id="designer-align">
+                                    <option value="Left">"Left"</option>
+                                    <option value="Centre">"Centre"</option>
+                                    <option value="Right">"Right"</option>
+                                </select>
+                            </label>
+                        </div>
+                    </fieldset>
+                    <div
+                        id="designer-stage"
+                        class="designer-stage"
+                        data-tool="move"
+                        tabindex="-1"
+                    >
                         <div id="designer-card" aria-label="Card preview">
                             <div id="designer-art"></div>
+                            <div id="designer-selection-group" aria-hidden="true"></div>
+                            <div
+                                id="designer-guide-x"
+                                class="designer-guide designer-guide-x"
+                                hidden=""
+                            ></div>
+                            <div
+                                id="designer-guide-y"
+                                class="designer-guide designer-guide-y"
+                                hidden=""
+                            ></div>
+                            <div
+                                id="designer-marquee"
+                                class="designer-marquee"
+                                hidden=""
+                            ></div>
                             <div
                                 id="designer-selection"
                                 class="designer-selection"
                                 aria-hidden="true"
                                 hidden=""
                             >
-                                <span id="designer-handle" class="designer-handle"></span>
+                                for handle in ["nw", "n", "ne", "e", "s", "sw", "w"] {
+                                    <span class="designer-handle" data-handle=(handle)></span>
+                                }
+                                <span
+                                    id="designer-handle"
+                                    class="designer-handle"
+                                    data-handle="se"
+                                ></span>
                             </div>
+                            <input
+                                id="designer-inline"
+                                class="designer-inline"
+                                type="text"
+                                maxlength="500"
+                                aria-label="Layer text"
+                                hidden=""
+                            >
                         </div>
+                    </div>
+                    <div class="designer-status">
+                        <button
+                            id="designer-zoom-out"
+                            type="button"
+                            class="designer-icon"
+                            title="Zoom out (Ctrl or Cmd+−)"
+                            aria-label="Zoom out"
+                        >
+                            <svg
+                                viewBox="0 0 24 24"
+                                aria-hidden="true"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.8"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            >
+                                <path d=(tusk::card_tools::ZOOM_OUT)></path>
+                            </svg>
+                        </button>
+                        <select id="designer-zoom" aria-label="Zoom">
+                            <option value="fit">"Fit"</option>
+                            for (value, label) in [
+                                ("0.5", "50%"),
+                                ("0.75", "75%"),
+                                ("1", "100%"),
+                                ("1.5", "150%"),
+                                ("2", "200%"),
+                                ("3", "300%"),
+                                ("4", "400%"),
+                                ("6", "600%"),
+                                ("8", "800%"),
+                            ] {
+                                <option value=(value)>(label)</option>
+                            }
+                        </select>
+                        <button
+                            id="designer-zoom-in"
+                            type="button"
+                            class="designer-icon"
+                            title="Zoom in (Ctrl or Cmd++)"
+                            aria-label="Zoom in"
+                        >
+                            <svg
+                                viewBox="0 0 24 24"
+                                aria-hidden="true"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.8"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            >
+                                <path d=(tusk::card_tools::ZOOM_IN)></path>
+                            </svg>
+                        </button>
+                        <span id="designer-cursor" class="designer-cursor"></span>
+                        <span id="designer-size"></span>
                     </div>
                     <details class="designer-sample">
                         <summary>"Preview data"</summary>
@@ -1222,251 +1444,292 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                 </div>
                 <fieldset
                     id="designer-controls"
-                    class="designer-controls panel"
-                    aria-label="Layers"
+                    class="designer-side"
+                    aria-label="Layers and properties"
                 >
-                    <label class="pane-title" for="designer-layers">"Layers"</label>
-                    <select id="designer-layers" size="6"></select>
-                    <div class="designer-actions">
-                        <label class="designer-add">
-                            <span class="designer-sr-only">"Layer type"</span>
-                            <select id="designer-kind">
-                                <option value="text">"Text"</option>
-                                <option value="image">"Image"</option>
-                                <option value="ellipse">"Ellipse"</option>
-                                <option value="rectangle">"Rectangle"</option>
-                                <option value="blank">"Blank area"</option>
-                                <option value="name">"Live text"</option>
-                                <option value="photo">"Photo field"</option>
-                            </select>
-                        </label>
-                        <button id="designer-add" type="button" class="secondary small">
-                            "Add layer"
-                        </button>
-                    </div>
-                    <div class="designer-actions">
-                        <button
-                            id="designer-forward"
-                            type="button"
-                            class="secondary small"
-                        >
-                            "Bring forward"
-                        </button>
-                        <button
-                            id="designer-backward"
-                            type="button"
-                            class="secondary small"
-                        >
-                            "Send backward"
-                        </button>
-                        <button
-                            id="designer-delete"
-                            type="button"
-                            class="secondary small"
-                        >
-                            "Delete"
-                        </button>
-                    </div>
-                    <div
-                        id="designer-properties"
-                        class="designer-fields"
-                        tabindex="-1"
-                        aria-label="Layer properties"
+                    <section
+                        class="designer-panel panel"
+                        aria-labelledby="designer-layers-title"
                     >
-                        <div id="designer-bounds" class="designer-fields designer-wide">
-                            for (id, label, min, step) in [
-                                ("designer-x", "X (mm)", "-1000", "0.01"),
-                                ("designer-y", "Y (mm)", "-1000", "0.01"),
-                                ("designer-width", "Width (mm)", "0.01", "any"),
-                                ("designer-height", "Height (mm)", "0.01", "any"),
+                        <h2 id="designer-layers-title" class="pane-title">"Layers"</h2>
+                        <ol
+                            id="designer-layers"
+                            class="designer-layers"
+                            role="listbox"
+                            tabindex="0"
+                            aria-labelledby="designer-layers-title"
+                            aria-multiselectable="true"
+                            title="Ctrl or Cmd-click to toggle layers. Shift-click to select a range."
+                        ></ol>
+                        <div class="designer-panel-foot">
+                            for (id, title, icon) in [
+                                ("designer-add", "New text layer", tusk::card_tools::ADD),
+                                (
+                                    "designer-duplicate",
+                                    "Duplicate layer (Ctrl or Cmd+J)",
+                                    tusk::card_tools::DUPLICATE,
+                                ),
+                                (
+                                    "designer-forward",
+                                    "Bring forward (Ctrl or Cmd+])",
+                                    tusk::card_tools::FORWARD,
+                                ),
+                                (
+                                    "designer-backward",
+                                    "Send backward (Ctrl or Cmd+[)",
+                                    tusk::card_tools::BACKWARD,
+                                ),
+                                (
+                                    "designer-delete",
+                                    "Delete layer (Delete)",
+                                    tusk::card_tools::DELETE,
+                                ),
                             ] {
-                                <label class="entry">
-                                    <span>(label)</span>
-                                    <input
-                                        id=(id)
-                                        type="number"
-                                        step=(step)
-                                        min=(min)
-                                        max="1000"
-                                    >
-                                </label>
-                            }
-                            <label
-                                class="designer-wide designer-font-style"
-                                title="Hold Shift while dragging a resize handle to temporarily preserve proportions"
-                            >
-                                <input id="designer-aspect" type="checkbox">
-                                "Lock aspect ratio"
-                            </label>
-                        </div>
-                        <label id="designer-text-option" class="entry designer-wide">
-                            <span>"Text"</span>
-                            <input id="designer-text" type="text" maxlength="500">
-                        </label>
-                        <label id="designer-field-option" class="entry designer-wide">
-                            <span>"Live field"</span>
-                            <select id="designer-field">
-                                <option value="imported" disabled="">
-                                    "Imported field"
-                                </option>
-                                for (name, fields) in [
-                                    ("Live content", tusk::card_fields::CONTENT),
-                                    ("Live user fields", tusk::card_fields::USER_FIELDS),
-                                ] {
-                                    <optgroup label=(name)>
-                                        for field in fields {
-                                            <option value=(field.key)>(field.label)</option>
-                                        }
-                                    </optgroup>
-                                }
-                            </select>
-                        </label>
-                        <div
-                            id="designer-font-options"
-                            class="designer-fields designer-wide"
-                        >
-                            <label class="entry">
-                                <span>"Font"</span>
-                                <input id="designer-font" type="text" maxlength="100">
-                            </label>
-                            <label class="entry">
-                                <span>"Size (pt)"</span>
-                                <input
-                                    id="designer-font-size"
-                                    type="number"
-                                    step="0.01"
-                                    min="0.01"
-                                    max="300"
+                                <button
+                                    id=(id)
+                                    type="button"
+                                    class="designer-icon"
+                                    title=(title)
+                                    aria-label=(title)
                                 >
-                            </label>
-                            <label class="entry">
-                                <span>"Align"</span>
-                                <select id="designer-align">
-                                    <option value="Left">"Left"</option>
-                                    <option value="Centre">"Centre"</option>
-                                    <option value="Right">"Right"</option>
-                                </select>
-                            </label>
+                                    <svg
+                                        viewBox="0 0 24 24"
+                                        aria-hidden="true"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        stroke-width="1.8"
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
+                                    >
+                                        <path d=(icon)></path>
+                                    </svg>
+                                </button>
+                            }
+                        </div>
+                    </section>
+                    <section
+                        class="designer-panel panel"
+                        aria-labelledby="designer-properties-title"
+                    >
+                        <div class="designer-panel-head">
+                            <h2 id="designer-properties-title" class="pane-title">
+                                "Properties"
+                            </h2>
+                            <span id="designer-selected" class="designer-selected"></span>
+                        </div>
+                        <div
+                            id="designer-properties"
+                            class="designer-fields"
+                            tabindex="-1"
+                            aria-label="Layer properties"
+                        >
                             <div
-                                class="designer-actions designer-font-style designer-wide"
+                                id="designer-bounds"
+                                class="designer-fields designer-wide"
                             >
-                                for (id, label) in [
-                                    ("designer-bold", "Bold"),
-                                    ("designer-italic", "Italic"),
-                                    ("designer-underline", "Underline"),
+                                for (id, label, min, step) in [
+                                    ("designer-x", "X (mm)", "-1000", "0.01"),
+                                    ("designer-y", "Y (mm)", "-1000", "0.01"),
+                                    ("designer-width", "Width (mm)", "0.01", "any"),
+                                    ("designer-height", "Height (mm)", "0.01", "any"),
                                 ] {
-                                    <label>
-                                        <input id=(id) type="checkbox">
-                                        (label)
+                                    <label class="entry">
+                                        <span>(label)</span>
+                                        <input
+                                            id=(id)
+                                            type="number"
+                                            step=(step)
+                                            min=(min)
+                                            max="1000"
+                                        >
                                     </label>
                                 }
+                                <label
+                                    class="designer-wide designer-check"
+                                    title="Or hold Shift while dragging a handle"
+                                >
+                                    <input id="designer-aspect" type="checkbox">
+                                    "Lock aspect ratio"
+                                </label>
                             </div>
-                        </div>
-                        <label id="designer-color-option" class="entry">
-                            <span>"Colour"</span>
-                            <input id="designer-color" type="color" value="#000000">
-                        </label>
-                        <label id="designer-shape-option" class="entry">
-                            <span>"Shape"</span>
-                            <select id="designer-shape">
-                                <option value="Rectangle">"Rectangle"</option>
-                                <option value="Ellipse">"Ellipse"</option>
-                            </select>
-                        </label>
-                        <label id="designer-fill-option" class="entry">
-                            <span>"Image sizing"</span>
-                            <select id="designer-fill">
-                                <option value="Fit">"Fit"</option>
-                                <option value="Stretch">"Stretch"</option>
-                            </select>
-                        </label>
-                        <div
-                            id="designer-image-option"
-                            class="designer-actions designer-wide"
-                        >
-                            <button
-                                id="designer-image"
-                                type="button"
-                                class="secondary small"
+                            <label
+                                id="designer-text-option"
+                                class="entry designer-wide"
                             >
-                                "Choose image"
-                            </button>
-                            <input
-                                id="designer-image-file"
-                                type="file"
-                                accept="image/png,image/jpeg"
+                                <span>"Text"</span>
+                                <input id="designer-text" type="text" maxlength="500">
+                            </label>
+                            <label
+                                id="designer-field-option"
+                                class="entry designer-wide"
+                            >
+                                <span>"Live field"</span>
+                                <select id="designer-field">
+                                    <option value="imported" disabled="">
+                                        "Imported field"
+                                    </option>
+                                    for (name, fields) in [
+                                        ("Live content", tusk::card_fields::CONTENT),
+                                        ("Live user fields", tusk::card_fields::USER_FIELDS),
+                                    ] {
+                                        <optgroup label=(name)>
+                                            for field in fields {
+                                                <option value=(field.key)>(field.label)</option>
+                                            }
+                                        </optgroup>
+                                    }
+                                </select>
+                            </label>
+                            <label id="designer-color-option" class="entry">
+                                <span id="designer-color-label">"Colour"</span>
+                                <input id="designer-color" type="color" value="#000000">
+                            </label>
+                            <label
+                                id="designer-background-option"
+                                class="entry"
                                 hidden=""
                             >
-                            <button
-                                id="designer-clear-image"
-                                type="button"
-                                class="secondary small"
+                                <span>"Background colour"</span>
+                                <input
+                                    id="designer-background"
+                                    type="color"
+                                    value="#000000"
+                                >
+                            </label>
+                            <label
+                                id="designer-transparent-option"
+                                class="designer-wide designer-check"
+                                hidden=""
                             >
-                                "Clear image"
-                            </button>
-                        </div>
-                        <div
-                            id="designer-corners"
-                            class="designer-fields designer-wide"
-                            hidden=""
-                        >
-                            <label class="entry designer-wide">
-                                <span>"Corners"</span>
-                                <select id="designer-corner-style">
-                                    <option value="square">"Square"</option>
-                                    <option value="rounded">"Rounded"</option>
-                                    <option value="chamfered">"Chamfered"</option>
+                                <input
+                                    id="designer-transparent"
+                                    type="checkbox"
+                                    checked=""
+                                >
+                                "Transparent background"
+                            </label>
+                            <label id="designer-shape-option" class="entry">
+                                <span>"Shape"</span>
+                                <select id="designer-shape">
+                                    <option value="Rectangle">"Rectangle"</option>
+                                    <option value="Ellipse">"Ellipse"</option>
+                                </select>
+                            </label>
+                            <label id="designer-fill-option" class="entry">
+                                <span>"Image sizing"</span>
+                                <select id="designer-fill">
+                                    <option value="Fit">"Fit"</option>
+                                    <option value="Stretch">"Stretch"</option>
                                 </select>
                             </label>
                             <div
-                                id="designer-corner-detail"
+                                id="designer-image-option"
+                                class="designer-actions designer-wide"
+                            >
+                                <button
+                                    id="designer-image"
+                                    type="button"
+                                    class="secondary small"
+                                >
+                                    "Choose image"
+                                </button>
+                                <input
+                                    id="designer-image-file"
+                                    type="file"
+                                    accept="image/png,image/jpeg"
+                                    hidden=""
+                                >
+                                <button
+                                    id="designer-clear-image"
+                                    type="button"
+                                    class="secondary small"
+                                >
+                                    "Clear image"
+                                </button>
+                            </div>
+                            <div
+                                id="designer-corners"
                                 class="designer-fields designer-wide"
                                 hidden=""
                             >
-                                <label class="entry">
-                                    <span>"Corner size (mm)"</span>
-                                    <input
-                                        id="designer-corner-size"
-                                        type="number"
-                                        value="2.5"
-                                        min="0.01"
-                                        max="500"
-                                        step="0.01"
-                                    >
+                                <label class="entry designer-wide">
+                                    <span>"Corners"</span>
+                                    <select id="designer-corner-style">
+                                        <option value="square">"Square"</option>
+                                        <option value="rounded">"Rounded"</option>
+                                        <option value="chamfered">"Chamfered"</option>
+                                    </select>
                                 </label>
-                                <label class="entry">
-                                    <span>"Corner fill"</span>
-                                    <input
-                                        id="designer-corner-fill"
-                                        type="color"
-                                        value="#ffffff"
-                                    >
-                                </label>
-                                <p class="hint designer-wide">
-                                    "Match the solid colour behind the image. The size is capped at half the shorter side."
-                                </p>
+                                <div
+                                    id="designer-corner-detail"
+                                    class="designer-fields designer-wide"
+                                    hidden=""
+                                >
+                                    <label class="entry">
+                                        <span>"Corner size (mm)"</span>
+                                        <input
+                                            id="designer-corner-size"
+                                            type="number"
+                                            value="2.5"
+                                            min="0.01"
+                                            max="500"
+                                            step="0.01"
+                                        >
+                                    </label>
+                                    <label class="entry">
+                                        <span>"Corner fill"</span>
+                                        <input
+                                            id="designer-corner-fill"
+                                            type="color"
+                                            value="#ffffff"
+                                        >
+                                    </label>
+                                    <p class="hint designer-wide">
+                                        "Match the solid colour behind the image. The size is capped at half the shorter side."
+                                    </p>
+                                </div>
                             </div>
+                            <label
+                                id="designer-lock-option"
+                                class="designer-wide designer-check"
+                            >
+                                <input id="designer-lock" type="checkbox">
+                                "Lock position and size"
+                            </label>
                         </div>
-                        <label
-                            id="designer-lock-option"
-                            class="designer-wide designer-font-style"
-                        >
-                            <input id="designer-lock" type="checkbox">
-                            "Lock position and size"
-                        </label>
-                    </div>
+                    </section>
                 </fieldset>
             </div>
             <div id="designer-context" popover="auto" aria-label="Layer actions">
                 <button
                     id="designer-edit-properties"
                     type="button"
-                    class="secondary small"
+                    class="designer-menu-item"
                     autofocus=""
                 >
                     "Properties"
                 </button>
+                for (id, label, keys) in [
+                    ("designer-menu-duplicate", "Duplicate", "Ctrl+J"),
+                    ("designer-menu-lock", "Lock", ""),
+                    ("designer-menu-front", "Bring to front", "Ctrl+Shift+]"),
+                    ("designer-menu-forward", "Bring forward", "Ctrl+]"),
+                    ("designer-menu-backward", "Send backward", "Ctrl+["),
+                    ("designer-menu-back", "Send to back", "Ctrl+Shift+["),
+                    ("designer-menu-delete", "Delete", "Del"),
+                ] {
+                    <button id=(id) type="button" class="designer-menu-item">
+                        <span>(label)</span>
+                        <kbd>(keys)</kbd>
+                    </button>
+                }
             </div>
+            <div
+                id="designer-readout"
+                class="designer-readout"
+                aria-hidden="true"
+                hidden=""
+            ></div>
         </section>
     })
 }

@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Holding Shift while dragging the resize handle also preserves proportions.
 - Add the stock Net2 live text fields, ellipses, rectangles and blank areas
   to Card Designer.
+- **Card Designer** now works like an image editor. Pick a tool from the tool
+  strip and click or drag on the card to place a layer; resize from any of
+  eight handles; drag with smart guides that snap to the card and other
+  layers. Type into text layers on the card, nudge with the arrow keys,
+  Alt-drag to copy, align to the card, zoom, and restack or lock layers from
+  the Layers panel. Shortcuts follow Photoshop: V, T, Ctrl+J, Ctrl+[ and ].
 
 ## [0.6.1] - 2026-11-27
 
