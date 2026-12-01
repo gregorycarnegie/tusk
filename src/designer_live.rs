@@ -1,5 +1,5 @@
 //! Read-only Net2 preview. Records and images live here, outside the design.
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use serde_json::Value;
 use wasm_bindgen::prelude::*;
@@ -8,18 +8,65 @@ use web_sys::{HtmlButtonElement, HtmlSelectElement};
 
 use crate::{
     card_design::{MAX_IMAGE_BYTES, PreviewImage},
+    card_fields::{self, CardField, Source},
     client::{element, on_click},
     designer_client::draw_preview,
-    net2::{User, field, read_user, read_users, text},
+    net2::{User, field, read_named, read_user, read_users, text},
     net2_client::{call, fill, user_image},
     reader::State,
 };
 
 pub struct Person {
     pub user: User,
-    pub position: String,
-    pub personnel: String,
+    fields: HashMap<&'static str, String>,
+    access_level_id: Option<i64>,
     pub portrait: Option<PreviewImage>,
+}
+
+impl Person {
+    pub fn value(&self, card_field: &CardField) -> String {
+        card_field
+            .name_value(&self.user.first, &self.user.middle, &self.user.last)
+            .or_else(|| self.fields.get(card_field.key).cloned())
+            .unwrap_or_default()
+    }
+}
+
+fn profile_value(profile: &Value, source: Source) -> Option<String> {
+    Some(match source {
+        Source::Profile(key) => text(profile, key),
+        Source::Date(key) => short_date(&text(profile, key)),
+        Source::Flag(key, yes, no) => field(profile, key)
+            .and_then(Value::as_bool)
+            .map_or("", |flag| if flag { yes } else { no })
+            .into(),
+        Source::Custom(id) => field(profile, "customFields")
+            .and_then(Value::as_array)
+            .and_then(|fields| {
+                fields
+                    .iter()
+                    .find(|entry| field(entry, "id").and_then(Value::as_i64) == Some(id))
+            })
+            .map(|entry| text(entry, "value"))
+            .unwrap_or_default(),
+        _ => return None,
+    })
+}
+
+fn short_date(value: &str) -> String {
+    let Some(date) = value.get(..10).filter(|date| *date >= "1900") else {
+        return String::new();
+    };
+    let parts: Vec<_> = date.split('-').collect();
+    if let [year, month, day] = parts.as_slice()
+        && [year.len(), month.len(), day.len()] == [4, 2, 2]
+        && parts
+            .iter()
+            .all(|part| part.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        return format!("{day}/{month}/{year}");
+    }
+    String::new()
 }
 
 #[derive(Default)]
@@ -130,23 +177,53 @@ async fn load_people(state: Rc<RefCell<State>>, request: u64) {
 fn live_person(body: &str, id: i32) -> Result<Person, String> {
     let user = read_user(body, id)?;
     let profile: Value = serde_json::from_str(body).unwrap();
-    let custom = |id: i64| {
-        field(&profile, "customFields")
-            .and_then(Value::as_array)
-            .and_then(|fields| {
-                fields
-                    .iter()
-                    .find(|entry| field(entry, "id").and_then(Value::as_i64) == Some(id))
-            })
-            .map(|entry| text(entry, "value"))
-            .unwrap_or_default()
-    };
     Ok(Person {
         user,
-        position: custom(10),
-        personnel: custom(14),
+        fields: card_fields::all()
+            .filter_map(|entry| Some((entry.key, profile_value(&profile, entry.source)?)))
+            .collect(),
+        access_level_id: field(&profile, "doorAccessPermissionSet").and_then(first_access_level),
         portrait: None,
     })
+}
+
+async fn preview_read(state: &Rc<RefCell<State>>, request: u64, path: &str) -> Option<String> {
+    if !current_request(request) {
+        return None;
+    }
+    call(state, "GET", path, None).await.ok()
+}
+
+async fn department(state: &Rc<RefCell<State>>, request: u64, id: i32) -> Option<String> {
+    let body = preview_read(state, request, &format!("/users/{id}/departments")).await?;
+    let values: Vec<Value> = serde_json::from_str(&body).ok()?;
+    values.first().map(|department| text(department, "name"))
+}
+
+async fn access_level(state: &Rc<RefCell<State>>, request: u64, person: &Person) -> Option<String> {
+    let id = if let Some(id) = person.access_level_id {
+        id
+    } else {
+        let body = preview_read(
+            state,
+            request,
+            &format!("/users/{}/doorpermissionset", person.user.id),
+        )
+        .await?;
+        first_access_level(&serde_json::from_str(&body).ok()?)?
+    };
+    let list = preview_read(state, request, "/accesslevels").await?;
+    read_named(&list)
+        .into_iter()
+        .find(|(key, _)| i64::from(*key) == id)
+        .map(|(_, name)| name)
+}
+
+fn first_access_level(set: &Value) -> Option<i64> {
+    field(set, "accessLevels")?
+        .as_array()?
+        .first()
+        .map_or(Some(0), Value::as_i64)
 }
 
 async fn preview_person(state: Rc<RefCell<State>>, request: u64, id: i32) {
@@ -164,6 +241,15 @@ async fn preview_person(state: Rc<RefCell<State>>, request: u64, id: i32) {
             return;
         }
     };
+    if let Some(name) = department(&state, request, id).await {
+        person.fields.insert("department", name);
+    }
+    if let Some(name) = access_level(&state, request, &person).await {
+        person.fields.insert("access-level", name);
+    }
+    if !current_request(request) {
+        return;
+    }
     let mut message = if person.user.has_image {
         ""
     } else {

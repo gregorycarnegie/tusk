@@ -13,7 +13,8 @@ use crate::{
     batch_client::{save_file, stem},
     card_corners::{CornerStyle, Corners, DEFAULT_SIZE},
     card_design::{
-        BOUNDS, Kind, Layer, MAX_IMAGE_BYTES, MAX_LAYERS, MAX_XML_BYTES, PreviewImage, Template,
+        BOUNDS, Kind, Layer, MAX_IMAGE_BYTES, MAX_LAYERS, MAX_SIZE, MAX_XML_BYTES, MIN_SIZE,
+        PreviewImage, Template,
     },
     client::{element, on_click},
 };
@@ -143,6 +144,20 @@ fn place(node: &HtmlElement, [x, y, width, height]: [f64; 4], (w, h): (f64, f64)
             .zip([x / w, y / h, width / w, height / h])
     {
         style(node, name, &format!("{}%", value * 100.0));
+    }
+}
+
+fn proportional_size(dimensions: [f64; 2], scale: f64) -> [f64; 2] {
+    let [width, height] = dimensions;
+    let scale = scale.clamp(MIN_SIZE / width.min(height), MAX_SIZE / width.max(height));
+    // Keep linked dimensions finer than the free-drag grid to limit ratio drift.
+    dimensions.map(|size| (size * scale * 10_000.0).round() / 10_000.0)
+}
+
+fn set_dimension(layer: &Layer, axis: usize, value: f64) {
+    layer.set(BOUNDS[axis + 2], &value.to_string());
+    if layer.kind() == Kind::Card {
+        layer.set(BOUNDS[axis], &(-value / 2.0).to_string());
     }
 }
 
@@ -292,14 +307,20 @@ impl Editor {
     }
 
     fn preview_notice(&self) {
-        notice(
-            if self.template.has_preview_limits() {
-                "Some layers or images have limited preview support. Their XML properties are kept."
-            } else {
-                ""
-            },
-            false,
-        );
+        let (message, emphasis) = if self.template.has_blank_overlap() {
+            (
+                "A layer overlaps a blank area. Move it clear for printing.",
+                true,
+            )
+        } else if self.template.has_preview_limits() {
+            (
+                "Some layers or images have limited preview support. Their XML properties are kept.",
+                false,
+            )
+        } else {
+            ("", false)
+        };
+        notice(message, emphasis);
     }
 
     fn snapshot(&self) -> Checkpoint {
@@ -385,10 +406,13 @@ impl Editor {
         element("designer-text-option").set_hidden(kind != Kind::Text);
         element("designer-field-option").set_hidden(kind != Kind::LiveText);
         element("designer-font-options").set_hidden(!kind.is_text());
-        element("designer-color-option").set_hidden(!kind.is_text() && kind != Kind::Card);
+        element("designer-color-option")
+            .set_hidden(!kind.is_text() && kind != Kind::Card && !layer.is_shape());
+        element("designer-shape-option").set_hidden(kind != Kind::Image);
         element("designer-fill-option").set_hidden(!kind.has_image() && kind != Kind::Photo);
         element("designer-image-option").set_hidden(!kind.has_image());
         element("designer-lock-option").set_hidden(kind == Kind::Card);
+        input("designer-aspect").set_disabled(locked);
         for (i, (id, property)) in BOUND_INPUTS.into_iter().zip(BOUNDS).enumerate() {
             let field = input(id);
             field.set_value(&layer.get(property));
@@ -407,7 +431,13 @@ impl Editor {
         }
         let align = layer.get("TextAlignment");
         select("designer-align").set_value(if align.is_empty() { "Left" } else { &align });
-        select("designer-field").set_value(layer.live_key());
+        select("designer-field")
+            .set_value(layer.live_field().map_or("imported", |field| field.key));
+        select("designer-shape").set_value(if layer.get("ShapeType") == "Ellipse" {
+            "Ellipse"
+        } else {
+            "Rectangle"
+        });
         let fill = layer.get("ImageFill");
         select("designer-fill").set_value(if fill.is_empty() { "Stretch" } else { &fill });
         let default = if kind == Kind::Card {
@@ -443,35 +473,10 @@ impl Editor {
         let [sample_first, sample_last, sample_position, sample_personnel] =
             SAMPLE_INPUTS.map(|id| input(id).value());
         let (live, person) = crate::designer_live::current();
-        let (first, last, position, personnel, full, portrait) = if live {
-            person
-                .as_ref()
-                .map_or(("", "", "", "", String::new(), None), |person| {
-                    (
-                        person.user.first.as_str(),
-                        person.user.last.as_str(),
-                        person.position.as_str(),
-                        person.personnel.as_str(),
-                        if person.user.first.is_empty()
-                            && person.user.middle.is_empty()
-                            && person.user.last.is_empty()
-                        {
-                            String::new()
-                        } else {
-                            person.user.name()
-                        },
-                        person.portrait.as_ref(),
-                    )
-                })
+        let portrait = if live {
+            person.as_ref().and_then(|person| person.portrait.as_ref())
         } else {
-            (
-                sample_first.as_str(),
-                sample_last.as_str(),
-                sample_position.as_str(),
-                sample_personnel.as_str(),
-                format!("{} {}", sample_first.trim(), sample_last.trim()),
-                self.portrait.as_ref(),
-            )
+            self.portrait.as_ref()
         };
         for i in 0..self.template.len() {
             let layer = self.template.layer(i).unwrap();
@@ -500,17 +505,24 @@ impl Editor {
                 style(&node, "opacity", &format!("{}%", opacity.min(100)));
             }
             place(&node, bounds, dimensions);
-            if kind.is_text() {
-                let text = layer.get("Text");
-                let preview = match (kind, layer.live_key()) {
-                    (Kind::LiveText, "first") => first,
-                    (Kind::LiveText, "last") => last,
-                    (Kind::LiveText, "full") => full.trim(),
-                    (Kind::LiveText, "position") => position,
-                    (Kind::LiveText, "personnel") => personnel,
-                    _ => text.as_str(),
+            if kind == Kind::Blank {
+                node.set_class_name("designer-layer designer-layer-blank");
+                node.set_text_content(Some("Blank area"));
+            } else if kind.is_text() {
+                let preview = match layer.live_field().filter(|_| kind == Kind::LiveText) {
+                    Some(field) if live => person
+                        .as_ref()
+                        .map_or_else(String::new, |person| person.value(field)),
+                    Some(field) => field
+                        .name_value(sample_first.trim(), "", sample_last.trim())
+                        .unwrap_or_else(|| match field.key {
+                            "position" => sample_position.clone(),
+                            "personnel" => sample_personnel.clone(),
+                            _ => field.sample.into(),
+                        }),
+                    None => layer.get("Text"),
                 };
-                render_text(&node, &layer, preview, width);
+                render_text(&node, &layer, &preview, width);
             } else {
                 let url = if kind == Kind::Photo {
                     portrait.map(|image| image.url.as_str())
@@ -533,10 +545,7 @@ impl Editor {
                     image.set_src(url);
                     node.append_child(&image).unwrap();
                 } else if kind == Kind::Photo || kind == Kind::Image {
-                    if layer.get("ImageId").trim().is_empty()
-                        && kind == Kind::Image
-                        && layer.get("ForeColour") != "-16777216"
-                    {
+                    if layer.is_shape() {
                         style(
                             &node,
                             "background-color",
@@ -583,14 +592,17 @@ impl Editor {
         if self.template.len() >= MAX_LAYERS {
             return;
         }
-        let kind = match select("designer-kind").value().as_str() {
-            "image" => Kind::Image,
-            "name" => Kind::LiveText,
-            "photo" => Kind::Photo,
-            _ => Kind::Text,
+        let (kind, shape) = match select("designer-kind").value().as_str() {
+            "image" => (Kind::Image, None),
+            "ellipse" => (Kind::Image, Some("Ellipse")),
+            "rectangle" => (Kind::Image, Some("Rectangle")),
+            "blank" => (Kind::Blank, None),
+            "name" => (Kind::LiveText, None),
+            "photo" => (Kind::Photo, None),
+            _ => (Kind::Text, None),
         };
         let before = self.snapshot();
-        self.selected = self.template.add(kind);
+        self.selected = self.template.add(kind, shape);
         self.changed(before);
     }
 
@@ -702,12 +714,20 @@ impl Editor {
         else {
             return;
         };
-        let offset = if drag.resize { 2 } else { 0 };
-        let minimum = if drag.resize { 0.01 } else { -1000.0 };
-        for (axis, current) in [event.client_x(), event.client_y()].into_iter().enumerate() {
-            let delta = (current - drag.start[axis]) * drag.ratio[axis];
-            let value = (drag.original[offset + axis] + delta).clamp(minimum, 1000.0);
-            drag.pending[offset + axis] = (value * 100.0).round() / 100.0;
+        let dx = (event.client_x() - drag.start[0]) * drag.ratio[0];
+        let dy = (event.client_y() - drag.start[1]) * drag.ratio[1];
+        if drag.resize && (event.shift_key() || input("designer-aspect").checked()) {
+            let [_, _, width, height] = drag.original;
+            // Project the pointer motion onto the diagonal where the aspect ratio is fixed.
+            let scale = 1.0 + (dx * width + dy * height) / (width * width + height * height);
+            drag.pending[2..].copy_from_slice(&proportional_size([width, height], scale));
+        } else {
+            let offset = if drag.resize { 2 } else { 0 };
+            let minimum = if drag.resize { MIN_SIZE } else { -MAX_SIZE };
+            for (axis, delta) in [dx, dy].into_iter().enumerate() {
+                let value = (drag.original[offset + axis] + delta).clamp(minimum, MAX_SIZE);
+                drag.pending[offset + axis] = (value * 100.0).round() / 100.0;
+            }
         }
         let card = element("designer-card");
         if let Ok(Some(node)) = card.query_selector(&format!("[data-layer=\"{}\"]", self.selected))
@@ -748,7 +768,7 @@ impl Editor {
             let layer = self.layer();
             for (i, property) in BOUNDS.into_iter().enumerate() {
                 if drag.original[i] != drag.pending[i] {
-                    layer.set(property, &format!("{:.2}", drag.pending[i]));
+                    layer.set(property, &drag.pending[i].to_string());
                 }
             }
             self.changed(before);
@@ -946,15 +966,26 @@ pub fn setup() {
                 }
                 if value != layer.get(property) {
                     let before = editor.snapshot();
-                    layer.set(property, &value);
-                    if layer.kind() == Kind::Card
-                        && let Some(offset) = match property {
-                            "Width" => Some("LocationX"),
-                            "Height" => Some("LocationY"),
-                            _ => None,
+                    let axis = match property {
+                        "Width" => Some(0),
+                        "Height" => Some(1),
+                        _ => None,
+                    };
+                    if let Some(axis) = axis {
+                        let size = field.value_as_number();
+                        if input("designer-aspect").checked()
+                            && let Some([_, _, width, height]) = layer.bounds()
+                        {
+                            let original = [width, height];
+                            let resized = proportional_size(original, size / original[axis]);
+                            for (axis, dimension) in resized.into_iter().enumerate() {
+                                set_dimension(&layer, axis, dimension);
+                            }
+                        } else {
+                            set_dimension(&layer, axis, size);
                         }
-                    {
-                        layer.set(offset, &(-field.value_as_number() / 2.0).to_string());
+                    } else {
+                        layer.set(property, &value);
                     }
                     editor.changed(before);
                 }
@@ -975,6 +1006,7 @@ pub fn setup() {
     for (id, property) in [
         ("designer-align", "TextAlignment"),
         ("designer-fill", "ImageFill"),
+        ("designer-shape", "ShapeType"),
     ] {
         on_change(id, move || {
             edit(|editor| {

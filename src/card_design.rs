@@ -9,6 +9,7 @@ use web_sys::{
 };
 
 use crate::card_corners::Corners;
+use crate::card_fields::{self, CardField};
 
 pub const MAX_XML_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
@@ -72,6 +73,7 @@ pub enum Kind {
     Card,
     Text,
     Image,
+    Blank,
     LiveText,
     Photo,
     Unsupported,
@@ -83,6 +85,7 @@ impl Kind {
             Self::Card => "CardItem",
             Self::Text => "TextItem",
             Self::Image => "ImageItem",
+            Self::Blank => "BlankItem",
             Self::LiveText => "ContentTextItem",
             Self::Photo => "ContentImageItem",
             Self::Unsupported => "",
@@ -94,6 +97,7 @@ impl Kind {
             Self::Card => "Card background",
             Self::Text => "Text",
             Self::Image => "Image",
+            Self::Blank => "Blank area",
             Self::LiveText => "Live text",
             Self::Photo => "Photo field",
             Self::Unsupported => "Unsupported layer",
@@ -109,19 +113,9 @@ impl Kind {
     }
 }
 
-const NAME_FIELDS: &str = "FirstInitial, SecondInitial, FirstName, MiddleName, Surname";
-
-// The HWSF templates place 300013 next to Forename and 300014 next to
-// Surname. The NIoT template uses 300012 for its single name line.
-pub const LIVE_FIELDS: [(&str, &str, &str, &str); 5] = [
-    ("full", NAME_FIELDS, "300012", "Name"),
-    ("first", NAME_FIELDS, "300013", "Name"),
-    ("last", NAME_FIELDS, "300014", "Name"),
-    ("position", "Field10_50", "", "Position"),
-    ("personnel", "Field14_50", "", "Personnel number"),
-];
-
 pub const BOUNDS: [&str; 4] = ["LocationX", "LocationY", "Width", "Height"];
+pub const MIN_SIZE: f64 = 0.01;
+pub const MAX_SIZE: f64 = 1000.0;
 
 pub struct Layer(Element);
 
@@ -153,6 +147,7 @@ impl Layer {
             Kind::Card,
             Kind::Text,
             Kind::Image,
+            Kind::Blank,
             Kind::LiveText,
             Kind::Photo,
         ]
@@ -199,7 +194,9 @@ impl Layer {
         bounds
             .iter()
             .enumerate()
-            .all(|(i, number)| ((if i < 2 { -1000.0 } else { 0.01 })..=1000.0).contains(number))
+            .all(|(i, number)| {
+                ((if i < 2 { -MAX_SIZE } else { MIN_SIZE })..=MAX_SIZE).contains(number)
+            })
             .then_some(bounds)
     }
 
@@ -222,36 +219,56 @@ impl Layer {
         }
     }
 
-    pub fn live_key(&self) -> &'static str {
+    pub fn live_field(&self) -> Option<&'static CardField> {
         let field = self.get("LiveField");
         let format = self.get("LiveFormat");
-        LIVE_FIELDS
-            .iter()
-            .find(|(_, source, code, _)| field == *source && format == *code)
-            .map_or("imported", |(key, ..)| key)
+        card_fields::all().find(|entry| field == entry.binding && format == entry.format)
     }
 
     pub fn set_live_key(&self, key: &str) {
-        if let Some((_, field, code, label)) = LIVE_FIELDS.into_iter().find(|entry| entry.0 == key)
-        {
-            self.set("LiveField", field);
-            self.set("Text", label);
-            if code.is_empty() {
+        if let Some(entry) = card_fields::all().find(|entry| entry.key == key) {
+            self.set("LiveField", entry.binding);
+            self.set("LabelId", entry.label_id);
+            self.set(
+                "Text",
+                if entry.label_id == "1307" {
+                    "Name"
+                } else {
+                    entry.label
+                },
+            );
+            if entry.format.is_empty() {
                 self.unset("LiveFormat");
             } else {
-                self.set("LiveFormat", code);
+                self.set("LiveFormat", entry.format);
             }
         }
+    }
+
+    pub fn is_shape(&self) -> bool {
+        self.kind() == Kind::Image
+            && self.get("ImageId").trim().is_empty()
+            && (self.get("ShapeType") == "Ellipse" || self.get("Text") != "Image")
     }
 
     pub fn label(&self) -> String {
         let kind = self.kind();
         let text = self.get("Text");
-        let name = match (kind, self.live_key()) {
-            (Kind::LiveText, "first") => "First name",
-            (Kind::LiveText, "last") => "Surname",
-            (Kind::LiveText, "full") => "Full name",
-            (Kind::Text | Kind::Image | Kind::LiveText, _) if !text.trim().is_empty() => &text,
+        if self.is_shape() {
+            return if self.get("ShapeType") == "Ellipse" {
+                "Ellipse"
+            } else {
+                "Rectangle"
+            }
+            .into();
+        }
+        let name = match (kind, self.live_field()) {
+            (Kind::LiveText, Some(field)) => field.label,
+            (Kind::Text | Kind::Image | Kind::LiveText, _)
+                if !text.trim().is_empty() && (kind != Kind::Image || text != "Image") =>
+            {
+                &text
+            }
             _ => return kind.label().into(),
         };
         format!(
@@ -545,7 +562,7 @@ impl Template {
                 || layer.bounds().is_none()
                 || (!layer.get("ImageId").trim().is_empty() && self.image_url(&layer).is_none())
                 || (kind == Kind::Photo && layer.get("LiveField") != "ImageData")
-                || (kind == Kind::LiveText && layer.live_key() == "imported")
+                || (kind == Kind::LiveText && layer.live_field().is_none())
                 || !matches!(
                     layer.get("ShapeType").as_str(),
                     "" | "Rectangle" | "Ellipse"
@@ -556,13 +573,31 @@ impl Template {
         })
     }
 
-    pub fn add(&self, kind: Kind) -> u32 {
+    pub fn has_blank_overlap(&self) -> bool {
+        let bounds = |kind| {
+            children(&self.items)
+                .map(Layer)
+                .filter(move |layer| {
+                    let layer_kind = layer.kind();
+                    layer_kind != Kind::Card && (layer_kind == Kind::Blank) == kind
+                })
+                .filter_map(|layer| layer.bounds())
+        };
+        bounds(true).any(|[x, y, w, h]| {
+            bounds(false).any(|[left, top, width, height]| {
+                x < left + width && left < x + w && y < top + height && top < y + h
+            })
+        })
+    }
+
+    pub fn add(&self, kind: Kind, shape: Option<&str>) -> u32 {
         let index = self.len();
         let layer = Layer::new(&self.doc, kind);
         let (width, height) = self.dimensions();
         let (w, h) = match kind {
             Kind::Photo => (0.26, 0.58),
             Kind::Image => (0.30, 0.45),
+            Kind::Blank => (0.30, 0.35),
             _ => (0.50, 0.10),
         };
         let bounds = [
@@ -594,8 +629,17 @@ impl Template {
             if kind == Kind::Photo {
                 layer.image_defaults("Stretch", "300001");
                 layer.set("LiveField", "ImageData");
+            } else if kind == Kind::Blank {
+                layer.image_defaults("Stretch", "300102");
+                layer.set("ForeColour", "-1777215");
             } else {
                 layer.image_defaults("Fit", "0");
+                if let Some(shape) = shape {
+                    layer.set("ShapeType", shape);
+                    layer.set("ForeColour", "-4210753");
+                } else {
+                    layer.set("Text", "Image");
+                }
             }
         }
         self.items.append_child(&layer.0).unwrap();
@@ -620,7 +664,11 @@ impl Template {
     pub fn clear_image(&mut self, layer: &Layer) {
         let old = layer.get("ImageId");
         layer.set("ImageId", " ");
-        layer.unset("Text");
+        if layer.kind() == Kind::Image {
+            layer.set("Text", "Image");
+        } else {
+            layer.unset("Text");
+        }
         self.remove_unused_image(&old);
     }
 

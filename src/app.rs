@@ -1233,6 +1233,9 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                             <select id="designer-kind">
                                 <option value="text">"Text"</option>
                                 <option value="image">"Image"</option>
+                                <option value="ellipse">"Ellipse"</option>
+                                <option value="rectangle">"Rectangle"</option>
+                                <option value="blank">"Blank area"</option>
                                 <option value="name">"Live text"</option>
                                 <option value="photo">"Photo field"</option>
                             </select>
@@ -1271,23 +1274,30 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                         aria-label="Layer properties"
                     >
                         <div id="designer-bounds" class="designer-fields designer-wide">
-                            for (id, label, min, max) in [
-                                ("designer-x", "X (mm)", "-1000", "1000"),
-                                ("designer-y", "Y (mm)", "-1000", "1000"),
-                                ("designer-width", "Width (mm)", "0.01", "1000"),
-                                ("designer-height", "Height (mm)", "0.01", "1000"),
+                            for (id, label, min, step) in [
+                                ("designer-x", "X (mm)", "-1000", "0.01"),
+                                ("designer-y", "Y (mm)", "-1000", "0.01"),
+                                ("designer-width", "Width (mm)", "0.01", "any"),
+                                ("designer-height", "Height (mm)", "0.01", "any"),
                             ] {
                                 <label class="entry">
                                     <span>(label)</span>
                                     <input
                                         id=(id)
                                         type="number"
-                                        step="0.01"
+                                        step=(step)
                                         min=(min)
-                                        max=(max)
+                                        max="1000"
                                     >
                                 </label>
                             }
+                            <label
+                                class="designer-wide designer-font-style"
+                                title="Hold Shift while dragging a resize handle to temporarily preserve proportions"
+                            >
+                                <input id="designer-aspect" type="checkbox">
+                                "Lock aspect ratio"
+                            </label>
                         </div>
                         <label id="designer-text-option" class="entry designer-wide">
                             <span>"Text"</span>
@@ -1299,11 +1309,16 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                 <option value="imported" disabled="">
                                     "Imported field"
                                 </option>
-                                <option value="full">"Full name"</option>
-                                <option value="first">"First name"</option>
-                                <option value="last">"Surname"</option>
-                                <option value="position">"Position"</option>
-                                <option value="personnel">"Personnel number"</option>
+                                for (name, fields) in [
+                                    ("Live content", tusk::card_fields::CONTENT),
+                                    ("Live user fields", tusk::card_fields::USER_FIELDS),
+                                ] {
+                                    <optgroup label=(name)>
+                                        for field in fields {
+                                            <option value=(field.key)>(field.label)</option>
+                                        }
+                                    </optgroup>
+                                }
                             </select>
                         </label>
                         <div
@@ -1350,6 +1365,13 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                         <label id="designer-color-option" class="entry">
                             <span>"Colour"</span>
                             <input id="designer-color" type="color" value="#000000">
+                        </label>
+                        <label id="designer-shape-option" class="entry">
+                            <span>"Shape"</span>
+                            <select id="designer-shape">
+                                <option value="Rectangle">"Rectangle"</option>
+                                <option value="Ellipse">"Ellipse"</option>
+                            </select>
                         </label>
                         <label id="designer-fill-option" class="entry">
                             <span>"Image sizing"</span>

@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Undo and redo design edits, and open layer properties from the preview
   context menu. The optional live preview reads names, custom fields and
   portraits through the existing Net2 sign-in.
+- Lock the aspect ratio when resizing a layer or editing its width and height.
+  Holding Shift while dragging the resize handle also preserves proportions.
+- Add the stock Net2 live text fields, ellipses, rectangles and blank areas
+  to Card Designer.
 
 ## [0.6.1] - 2026-11-27
 

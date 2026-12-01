@@ -193,6 +193,7 @@ window.fetch = async (url, init = {}) => {
         return reply(204);
     }
     if (route(/^\/users\/\d+\/departments$/, 'PUT')) return reply(204);
+    if ((m = route(/^\/users\/(\d+)\/departments$/, 'GET'))) return reply(200, net2.userDepartments?.[m[1]] ?? []);
     if ((m = route(/^\/users\/(\d+)\/doorpermissionset$/))) {
         if (method === 'PUT') {
             // A real Net2 can answer 204 and keep less than it was sent.
@@ -1290,12 +1291,13 @@ def designing_a_net2_card(b: Browser):
     assert b.js("return $('designer-art').querySelector('style') === null")
     b.js("$('designer-card').scrollIntoView({block: 'center'})")
 
-    def drag(selector, axis):
+    def drag(selector, axis, shift=False):
         x, y = b.js(f"""const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect();
             return [r.left + r.width / 2, r.top + r.height / 2]""")
         assert b.js(f"return !!document.elementFromPoint({x}, {y})?.closest({json.dumps(selector)})")
         for kind, dx, buttons in [('mousePressed', 0, 1), ('mouseMoved', 25, 1), ('mouseReleased', 25, 0)]:
             b.cdp('Input.dispatchMouseEvent', {'type': kind, 'button': 'left', 'buttons': buttons,
+                                               'modifiers': 8 if shift else 0,
                                                'clickCount': 1, 'x': x + dx, 'y': y})
         return float(b.js(f"return $('{axis}').value"))
 
@@ -1306,6 +1308,26 @@ def designing_a_net2_card(b: Browser):
     b.js("""window.dispatchEvent(new KeyboardEvent('keydown', {key: 'z', ctrlKey: true, shiftKey: true, cancelable: true}));""")
     assert float(b.js("return $('designer-x').value")) == moved
     assert drag('#designer-handle', 'designer-width') > 40
+    assert b.js("return $('designer-height').value") == '8'
+    b.click('designer-undo')
+    shifted = drag('#designer-handle', 'designer-width', shift=True)
+    height = float(b.js("return $('designer-height').value"))
+    assert shifted > 40 and height > 8 and abs(shifted - height * 5) < .001
+    b.click('designer-aspect')
+    locked = drag('#designer-handle', 'designer-width')
+    height = float(b.js("return $('designer-height').value"))
+    assert locked > shifted and abs(locked - height * 5) < .002
+    change('designer-height', '10')
+    assert abs(float(b.js("return $('designer-width').value")) - 50) < .001
+    change('designer-width', '60')
+    assert abs(float(b.js("return $('designer-height').value")) - 12) < .001
+    change('designer-height', '999')
+    assert b.js("return $('designer-width').value") == '1000'
+    assert abs(float(b.js("return $('designer-height').value")) - 200) < .01
+    b.click('designer-undo')
+    assert b.js("return $('designer-width').value") == '60'
+    assert abs(float(b.js("return $('designer-height').value")) - 12) < .001
+    b.click('designer-aspect')
     change('designer-kind', 'name')
     b.click('designer-add')
     change('designer-field', 'last')
@@ -1346,7 +1368,8 @@ def designing_a_net2_card(b: Browser):
     assert properties[1]['VendorExtension'] == 'keep'
     assert properties[2]['LiveFormat'] == '300014'
     assert properties[3]['Text'] == title
-    assert float(properties[3]['LocationX']) > 5 and float(properties[3]['Width']) > 40
+    assert float(properties[3]['LocationX']) > 5 and float(properties[3]['Width']) == 60
+    assert abs(float(properties[3]['Height']) - 12) < .001
     asset = root.find('./Images/Image')
     assert asset.attrib['Id'] == properties[4]['ImageId'] and asset.text == png
     assert 'Sample only' not in raw.decode('utf-16')
@@ -1454,6 +1477,63 @@ def designing_net2_photo_corners(b: Browser):
     assert len(square.findall('./DisplayItems/DisplayItem')) == 2
 
 
+def exporting_stock_net2_toolbox_items(b: Browser):
+    expected = [
+        ('valid-from', 'ActivateDate', '300008', '2953'),
+        ('expires-end', 'ExpiryDate', '300008', '2954'),
+        ('access-level', 'AccessLevelName', None, '4256'),
+        ('department', 'DepartmentName', None, '2950'),
+        ('telephone', 'Telephone', None, '2951'),
+        ('extension', 'Extension', None, '2958'),
+        ('fax', 'Fax', None, '2957'),
+        ('alarm', 'AlarmUser', '300018', '300003'),
+        ('anti-passback', 'AntiPassbackUser', '300017', '300002'),
+    ]
+    custom = ['address-1', 'address-2', 'town', 'county', 'postcode', 'home-telephone', 'home-fax',
+              'mobile', 'email', 'position', 'start-date', 'car-registration', 'personnel']
+    for index, key in zip([*range(1, 13), 14], custom):
+        expected.append((key, f'Field{index}_{100 if index <= 2 else 50}', None, str(2960 + index)))
+
+    b.click('designer-new')
+    b.wait("$('designer-layers').length === 1")
+    b.js(f"""const choose = (id, value) => {{
+            $(id).value = value;
+            $(id).dispatchEvent(new Event('change'));
+        }};
+        choose('designer-name', 'net2-toolbox');
+        choose('designer-kind', 'name');
+        for (const key of {json.dumps([row[0] for row in expected])}) {{
+            $('designer-add').click();
+            choose('designer-field', key);
+        }}
+        for (const kind of ['ellipse', 'rectangle', 'blank']) {{
+            choose('designer-kind', kind);
+            $('designer-add').click();
+        }}
+    """)
+    b.wait_contains('designer-notice', 'overlaps a blank area')
+    b.wait("!!$('designer-art').querySelector('.designer-layer-blank')")
+    b.click('designer-export')
+    raw = b.download_path('net2-toolbox.xml').read_bytes()
+    layers = ET.fromstring(raw).findall('./DisplayItems/DisplayItem')
+    assert len(layers) == 1 + len(expected) + 3
+    for layer, (_, binding, format_id, label_id) in zip(layers[1:], expected):
+        assert layer.attrib['ItemType'].endswith('.ContentTextItem')
+        p = {row.attrib['name']: row.attrib['value'] for row in layer}
+        assert (p['LiveField'], p.get('LiveFormat'), p['LabelId']) == (binding, format_id, label_id)
+    for layer, shape in zip(layers[-3:-1], ('Ellipse', 'Rectangle')):
+        assert layer.attrib['ItemType'].endswith('.ImageItem')
+        assert layer.find("./Property[@name='ShapeType']").attrib['value'] == shape
+    assert layers[-1].attrib['ItemType'].endswith('.BlankItem')
+    assert layers[-1].find("./Property[@name='LabelId']").attrib['value'] == '300102'
+
+    encoded = json.dumps(base64.b64encode(raw).decode())
+    b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "toolbox-reopened.xml"]]')
+    b.wait("$('designer-name').value === 'toolbox-reopened'")
+    assert b.js("return $('designer-layers').length") == len(layers)
+    assert 'Ellipse' in b.text('designer-layers') and 'Blank area' in b.text('designer-layers')
+
+
 def previewing_live_net2_data_in_designer(b: Browser):
     def change(id, value):
         b.js(f"$('{id}').value = {json.dumps(value)}; $('{id}').dispatchEvent(new Event('change'))")
@@ -1466,14 +1546,23 @@ def previewing_live_net2_data_in_designer(b: Browser):
     change('designer-field', 'position')
     b.click('designer-add')
     change('designer-field', 'personnel')
+    for key in ('middle-initial', 'valid-from', 'expires-end', 'access-level', 'department',
+                'telephone', 'extension', 'fax', 'alarm', 'anti-passback', 'email', 'address-1'):
+        b.click('designer-add')
+        change('designer-field', key)
     change('designer-kind', 'photo')
     b.click('designer-add')
     sample = b.text('designer-art')
 
     b.js("""net2.calls = []; net2.edited[8] = {
         id: 8, firstName: 'Live', middleName: 'Middle', lastName: 'Person', hasImage: true,
-        customFields: [{id: 10, value: 'Net2 position'}, {id: 14, value: 'NET2-09876'}],
+        activateDate: '2026-10-15T00:00:00', expiryDate: '2027-10-14T23:59:00',
+        telephone: '012345', extension: '878', fax: '567890', isAlarmUser: true, IsAntiPassbackUser: false,
+        doorAccessPermissionSet: {accessLevels: [1]},
+        customFields: [{id: 1, value: '15 Preview Road'}, {id: 9, value: 'person@example.net'},
+                       {id: 10, value: 'Net2 position'}, {id: 14, value: 'NET2-09876'}],
     };
+    net2.userDepartments = {8: [{id: 71, name: 'Preview department'}]};
     net2.previewImages = {8: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMB/6X3lS8AAAAASUVORK5CYII='};
     """)
     change('designer-source', 'net2')
@@ -1482,16 +1571,20 @@ def previewing_live_net2_data_in_designer(b: Browser):
     b.click('designer-live-load')
     b.wait("!$('designer-live-person').disabled")
     change('designer-live-person', '8')
-    b.wait_contains('designer-art', 'Live Middle Person')
-    b.wait_contains('designer-art', 'Net2 position')
-    b.wait_contains('designer-art', 'NET2-09876')
+    preview_values = ['Live Person', 'Live M. Person', 'Net2 position', 'NET2-09876',
+                      '15/10/2026', '14/10/2027', 'Working hours', 'Preview department',
+                      '012345', '878', '567890', 'Alarm User', 'Not Anti-passback User',
+                      'person@example.net', '15 Preview Road']
+    for value in preview_values:
+        b.wait_contains('designer-art', value)
     b.wait("$('designer-art').querySelector('img')?.naturalWidth === 1")
     assert b.js("return net2.calls.filter(c => c.path.startsWith('/users')).map(c => [c.method, c.path])") == [
-        ['GET', '/users'], ['GET', '/users/8'], ['GET', '/users/8/image'],
+        ['GET', '/users'], ['GET', '/users/8'], ['GET', '/users/8/departments'], ['GET', '/users/8/image'],
     ]
     b.click('designer-export')
     raw = b.download_path('live-preview.xml').read_text(encoding='utf-16')
-    assert not any(text in raw for text in ['Live Middle Person', 'Net2 position', 'NET2-09876', 'iVBORw0KGgo'])
+    assert not any(text in raw for text in ['Live Person', 'Net2 position', 'NET2-09876', 'Preview department',
+                                           'person@example.net', '15 Preview Road', 'iVBORw0KGgo'])
     assert 'ImageData' in raw
 
     b.js("net2.holdPreviewImage = true")
@@ -1501,7 +1594,7 @@ def previewing_live_net2_data_in_designer(b: Browser):
     b.click('net2-disconnect')
     b.js("net2.releasePreviewImage()")
     b.wait("!$('designer-live-sign-in').hidden && $('designer-live-person').options.length === 1")
-    assert 'Live Middle Person' not in b.text('designer-art')
+    assert 'Live Person' not in b.text('designer-art')
     change('designer-source', 'sample')
     b.wait_text('designer-art', sample)
 
@@ -1521,6 +1614,7 @@ SCENARIOS = [
     manage_release_workflows,
     designing_a_net2_card,
     designing_net2_photo_corners,
+    exporting_stock_net2_toolbox_items,
     previewing_live_net2_data_in_designer,
     unplugging_and_browsers_without_webhid,
 ]
