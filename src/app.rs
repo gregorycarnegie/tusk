@@ -89,6 +89,20 @@ fn page(cx: &Cx) -> impl View {
                                 face_icon()
                                 <span>"Portraits"</span>
                             </a>
+                            <a id="designer-tab" href="#designer">
+                                <svg
+                                    viewBox="0 0 24 24"
+                                    aria-hidden="true"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                >
+                                    <path d="m14 6 4 4M5 19l4-.8L20 7a2.8 2.8 0 0 0-4-4L5 14z"></path>
+                                </svg>
+                                <span>"Card Designer"</span>
+                            </a>
                         </nav>
                         <div class="top-tools">
                             <a
@@ -184,6 +198,10 @@ fn page(cx: &Cx) -> impl View {
                             "Name each photo with a Net2 user ID, check who it matches, then upload them all to Net2."
                         </p>
                     </section>
+                    <section id="designer-intro" class="intro" hidden="">
+                        <h1>"Card Designer"</h1>
+                        <p>"Design a card or edit a Net2 XML template."</p>
+                    </section>
                     <section
                         id="reading"
                         class="reading empty"
@@ -244,6 +262,7 @@ fn page(cx: &Cx) -> impl View {
                     manage_tool()
                     batch_tool()
                     portrait_tool()
+                    designer_tool()
                     <noscript>"Enable JavaScript to connect to the reader."</noscript>
                 </main>
                 net2_panel()
@@ -1047,6 +1066,278 @@ async fn antenna_art(cx: &Cx) -> topcoat::Result<impl View> {
 }
 
 #[component]
+async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
+    Ok(view! {
+        <section id="designer-tool" aria-label="Card design" hidden="">
+            <fieldset
+                id="designer-toolbar"
+                class="designer-toolbar panel"
+                aria-label="Template"
+            >
+                <label class="entry">
+                    <span>"Template name"</span>
+                    <input
+                        id="designer-name"
+                        type="text"
+                        value="Untitled card"
+                        maxlength="120"
+                    >
+                </label>
+                <div class="designer-actions">
+                    <button id="designer-new" type="button" class="secondary small">
+                        "New card"
+                    </button>
+                    <button id="designer-open" type="button" class="secondary small">
+                        "Open XML"
+                    </button>
+                    <input
+                        id="designer-file"
+                        type="file"
+                        accept=".xml,application/xml,text/xml"
+                        hidden=""
+                    >
+                    <button id="designer-export" type="button" class="primary small">
+                        "Download XML"
+                    </button>
+                </div>
+            </fieldset>
+            <p id="designer-notice" class="notice" role="status" hidden=""></p>
+            <div class="designer-workspace">
+                <div class="designer-preview panel">
+                    <div class="designer-preview-head">
+                        <h2 class="pane-title">"Preview"</h2>
+                        <span id="designer-size"></span>
+                    </div>
+                    <div class="designer-stage">
+                        <div id="designer-card" aria-label="Card preview">
+                            <div id="designer-art"></div>
+                            <div
+                                id="designer-selection"
+                                class="designer-selection"
+                                aria-hidden="true"
+                                hidden=""
+                            >
+                                <span id="designer-handle" class="designer-handle"></span>
+                            </div>
+                        </div>
+                    </div>
+                    <details class="designer-sample">
+                        <summary>"Sample data"</summary>
+                        <fieldset
+                            id="designer-sample"
+                            class="designer-fields"
+                            aria-label="Sample data"
+                        >
+                            for (id, label, value) in [
+                                ("designer-first", "First name", "Avery"),
+                                ("designer-last", "Surname", "Morgan"),
+                                ("designer-position", "Position", "Teacher"),
+                                ("designer-personnel", "Personnel number", "12345"),
+                            ] {
+                                <label class="entry">
+                                    <span>(label)</span>
+                                    <input id=(id) type="text" value=(value) maxlength="120">
+                                </label>
+                            }
+                            <div class="designer-actions designer-wide">
+                                <button
+                                    id="designer-photo"
+                                    type="button"
+                                    class="secondary small"
+                                >
+                                    "Choose sample photo"
+                                </button>
+                                <input
+                                    id="designer-photo-file"
+                                    type="file"
+                                    accept="image/png,image/jpeg"
+                                    hidden=""
+                                >
+                                <button
+                                    id="designer-clear-photo"
+                                    type="button"
+                                    class="secondary small"
+                                    disabled=""
+                                >
+                                    "Clear photo"
+                                </button>
+                            </div>
+                        </fieldset>
+                    </details>
+                </div>
+                <fieldset
+                    id="designer-controls"
+                    class="designer-controls panel"
+                    aria-label="Layers"
+                >
+                    <label class="pane-title" for="designer-layers">"Layers"</label>
+                    <select id="designer-layers" size="6"></select>
+                    <div class="designer-actions">
+                        <label class="designer-add">
+                            <span class="designer-sr-only">"Layer type"</span>
+                            <select id="designer-kind">
+                                <option value="text">"Text"</option>
+                                <option value="image">"Image"</option>
+                                <option value="name">"Live text"</option>
+                                <option value="photo">"Photo field"</option>
+                            </select>
+                        </label>
+                        <button id="designer-add" type="button" class="secondary small">
+                            "Add layer"
+                        </button>
+                    </div>
+                    <div class="designer-actions">
+                        <button
+                            id="designer-forward"
+                            type="button"
+                            class="secondary small"
+                        >
+                            "Bring forward"
+                        </button>
+                        <button
+                            id="designer-backward"
+                            type="button"
+                            class="secondary small"
+                        >
+                            "Send backward"
+                        </button>
+                        <button
+                            id="designer-delete"
+                            type="button"
+                            class="secondary small"
+                        >
+                            "Delete"
+                        </button>
+                    </div>
+                    <div id="designer-properties" class="designer-fields">
+                        <div id="designer-bounds" class="designer-fields designer-wide">
+                            for (id, label, min, max) in [
+                                ("designer-x", "X (mm)", "-1000", "1000"),
+                                ("designer-y", "Y (mm)", "-1000", "1000"),
+                                ("designer-width", "Width (mm)", "0.01", "1000"),
+                                ("designer-height", "Height (mm)", "0.01", "1000"),
+                            ] {
+                                <label class="entry">
+                                    <span>(label)</span>
+                                    <input
+                                        id=(id)
+                                        type="number"
+                                        step="0.01"
+                                        min=(min)
+                                        max=(max)
+                                    >
+                                </label>
+                            }
+                        </div>
+                        <label id="designer-text-option" class="entry designer-wide">
+                            <span>"Text"</span>
+                            <input id="designer-text" type="text" maxlength="500">
+                        </label>
+                        <label id="designer-field-option" class="entry designer-wide">
+                            <span>"Live field"</span>
+                            <select id="designer-field">
+                                <option value="imported" disabled="">
+                                    "Imported field"
+                                </option>
+                                <option value="full">"Full name"</option>
+                                <option value="first">"First name"</option>
+                                <option value="last">"Surname"</option>
+                                <option value="position">"Position"</option>
+                                <option value="personnel">"Personnel number"</option>
+                            </select>
+                        </label>
+                        <div
+                            id="designer-font-options"
+                            class="designer-fields designer-wide"
+                        >
+                            <label class="entry">
+                                <span>"Font"</span>
+                                <input id="designer-font" type="text" maxlength="100">
+                            </label>
+                            <label class="entry">
+                                <span>"Size (pt)"</span>
+                                <input
+                                    id="designer-font-size"
+                                    type="number"
+                                    step="0.01"
+                                    min="0.01"
+                                    max="300"
+                                >
+                            </label>
+                            <label class="entry">
+                                <span>"Align"</span>
+                                <select id="designer-align">
+                                    <option value="Left">"Left"</option>
+                                    <option value="Centre">"Centre"</option>
+                                    <option value="Right">"Right"</option>
+                                </select>
+                            </label>
+                            <div
+                                class="designer-actions designer-font-style designer-wide"
+                            >
+                                for (id, label) in [
+                                    ("designer-bold", "Bold"),
+                                    ("designer-italic", "Italic"),
+                                    ("designer-underline", "Underline"),
+                                ] {
+                                    <label>
+                                        <input id=(id) type="checkbox">
+                                        (label)
+                                    </label>
+                                }
+                            </div>
+                        </div>
+                        <label id="designer-color-option" class="entry">
+                            <span>"Colour"</span>
+                            <input id="designer-color" type="color" value="#000000">
+                        </label>
+                        <label id="designer-fill-option" class="entry">
+                            <span>"Image sizing"</span>
+                            <select id="designer-fill">
+                                <option value="Fit">"Fit"</option>
+                                <option value="Stretch">"Stretch"</option>
+                            </select>
+                        </label>
+                        <div
+                            id="designer-image-option"
+                            class="designer-actions designer-wide"
+                        >
+                            <button
+                                id="designer-image"
+                                type="button"
+                                class="secondary small"
+                            >
+                                "Choose image"
+                            </button>
+                            <input
+                                id="designer-image-file"
+                                type="file"
+                                accept="image/png,image/jpeg"
+                                hidden=""
+                            >
+                            <button
+                                id="designer-clear-image"
+                                type="button"
+                                class="secondary small"
+                            >
+                                "Clear image"
+                            </button>
+                        </div>
+                        <label
+                            id="designer-lock-option"
+                            class="designer-wide designer-font-style"
+                        >
+                            <input id="designer-lock" type="checkbox">
+                            "Lock position and size"
+                        </label>
+                    </div>
+                </fieldset>
+            </div>
+        </section>
+    })
+}
+
+#[component]
 async fn contactless_icon(cx: &Cx) -> topcoat::Result<impl View> {
     Ok(view! {
         <svg
@@ -1312,6 +1603,7 @@ mod tests {
             include_str!("people_client.rs"),
             include_str!("manage_client.rs"),
             include_str!("manage_site_client.rs"),
+            include_str!("designer_client.rs"),
         ];
         let mut checked = 0;
         for source in sources {

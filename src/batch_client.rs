@@ -38,12 +38,15 @@ pub fn render(state: &State) {
     element("portraits-intro").set_hidden(tool != Tool::Portraits);
     element("people-intro").set_hidden(tool != Tool::People);
     element("manage-intro").set_hidden(tool != Tool::Manage);
+    element("designer-intro").set_hidden(tool != Tool::Designer);
+    element("designer-tool").set_hidden(tool != Tool::Designer);
     for (id, tab) in [
         ("reader-tab", Tool::Reader),
         ("people-tab", Tool::People),
         ("manage-tab", Tool::Manage),
         ("batch-tab", Tool::Batch),
         ("portraits-tab", Tool::Portraits),
+        ("designer-tab", Tool::Designer),
     ] {
         element(id)
             .set_attribute("aria-current", if tab == tool { "page" } else { "false" })
@@ -170,6 +173,7 @@ pub fn setup(state: Rc<RefCell<State>>) {
                 "#portraits" => Tool::Portraits,
                 "#people" => Tool::People,
                 "#manage" => Tool::Manage,
+                "#designer" => Tool::Designer,
                 _ => Tool::Reader,
             };
             if state.tool != Tool::Batch
@@ -291,6 +295,7 @@ pub fn setup(state: Rc<RefCell<State>>) {
     let callback = Closure::<dyn FnMut(BeforeUnloadEvent)>::new(move |event: BeforeUnloadEvent| {
         if state.borrow().batch.as_ref().is_some_and(|b| b.dirty)
             || crate::people_client::has_unsaved_results()
+            || crate::designer_client::has_unsaved_changes()
         {
             event.prevent_default();
             event.set_return_value("");
@@ -376,9 +381,13 @@ pub fn stem(name: &str) -> &str {
 
 /// Hand `bytes` to the browser as a CSV download called `name`.
 pub fn save(bytes: &[u8], name: &str) -> Result<(), String> {
+    save_file(bytes, name, "text/csv;charset=utf-8")
+}
+
+pub(crate) fn save_file(bytes: &[u8], name: &str, mime: &str) -> Result<(), String> {
     let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
     let options = BlobPropertyBag::new();
-    options.set_type("text/csv;charset=utf-8");
+    options.set_type(mime);
     let blob = Blob::new_with_u8_array_sequence_and_options(&parts, &options)
         .map_err(|_| "Could not prepare the download.")?;
     let url =

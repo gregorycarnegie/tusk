@@ -6,6 +6,8 @@ for the hardware and the server, so the test needs neither.
 
 The scenarios at the bottom run in order in one page, each carrying on from
 where the last one left it.
+
+Pass a directory of Net2 XML files to also verify those templates in Chrome.
 """
 import base64
 import contextlib
@@ -23,6 +25,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -366,14 +369,17 @@ class Browser:
             input.dispatchEvent(new Event('change'));
         """)
 
-    def downloaded(self, name: str) -> list[list[str]]:
+    def download_path(self, name: str) -> Path:
         path = self.downloads / name
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
             if path.exists():
-                return csv_rows(path.read_text(encoding='utf-8-sig'))
+                return path
             time.sleep(.05)
         raise AssertionError(f'Download missing: {path}')
+
+    def downloaded(self, name: str) -> list[list[str]]:
+        return csv_rows(self.download_path(name).read_text(encoding='utf-8-sig'))
 
     def fits_desktop_and_phone(self, name: str, height: int, scroll_to: str | None = None):
         """No sideways scrolling at either width. Keeps screenshots in target/."""
@@ -1236,6 +1242,125 @@ def manage_release_workflows(b: Browser):
     assert b.js('return net2.purged') == [9]
 
 
+def designing_a_net2_card(b: Browser):
+    def change(id, value, event='change'):
+        b.js(f"$('{id}').value = {json.dumps(value)}; $('{id}').dispatchEvent(new Event('{event}'))")
+
+    b.cdp('Emulation.setDeviceMetricsOverride', {
+        'width': 1100, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False,
+    })
+    b.click('designer-tab')
+    b.shown('designer-tool')
+    b.wait_text('designer-size', '85.6 × 53.98 mm')
+    b.upload('designer-file', 'badge.xml', '''<?xml version="1.0" encoding="utf-16"?>
+        <CardDocument UnitType="mm"><Images/><DisplayItems>
+            <DisplayItem ItemType="Paxton.Net2.CardDesigner.CardItem">
+                <Property name="LocationX" value="-42.8"/><Property name="LocationY" value="-26.99"/>
+                <Property name="Width" value="85.6"/><Property name="Height" value="53.98"/>
+            </DisplayItem>
+            <DisplayItem ItemType="Paxton.Net2.CardDesigner.VendorItem">
+                <Property name="VendorExtension" value="keep"/>
+            </DisplayItem>
+            <DisplayItem ItemType="Paxton.Net2.CardDesigner.TextItem">
+                <Property name="LocationX" value="5"/><Property name="LocationY" value="5"/>
+                <Property name="Width" value="40"/><Property name="Height" value="8"/>
+                <Property name="Text" value="Badge &amp; title"/>
+            </DisplayItem>
+        </DisplayItems></CardDocument>''')
+    b.wait_contains('designer-notice', 'limited preview')
+    change('designer-layers', '2')
+    assert b.js("return $('designer-text').value") == 'Badge & title'
+    title = 'Élodie & <style> – 留'
+    change('designer-text', title)
+    b.wait_text('designer-art', title)
+    assert b.js("return $('designer-art').querySelector('style') === null")
+    b.js("$('designer-card').scrollIntoView({block: 'center'})")
+
+    def drag(selector, axis):
+        x, y = b.js(f"""const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect();
+            return [r.left + r.width / 2, r.top + r.height / 2]""")
+        assert b.js(f"return !!document.elementFromPoint({x}, {y})?.closest({json.dumps(selector)})")
+        for kind, dx, buttons in [('mousePressed', 0, 1), ('mouseMoved', 25, 1), ('mouseReleased', 25, 0)]:
+            b.cdp('Input.dispatchMouseEvent', {'type': kind, 'button': 'left', 'buttons': buttons,
+                                               'clickCount': 1, 'x': x + dx, 'y': y})
+        return float(b.js(f"return $('{axis}').value"))
+
+    assert drag('#designer-art [data-layer="2"]', 'designer-x') > 5
+    assert drag('#designer-handle', 'designer-width') > 40
+    change('designer-kind', 'name')
+    b.click('designer-add')
+    change('designer-field', 'last')
+    change('designer-last', 'Sample only', 'input')
+    b.wait_contains('designer-art', 'Sample only')
+    b.click('designer-backward')
+    b.wait("$('designer-layers').value === '2'")
+
+    png = ('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMB/'
+           '6X3lS8AAAAASUVORK5CYII=')
+    image_files = f'[[Uint8Array.from(atob({json.dumps(png)}), ch => ch.charCodeAt(0)), "logo.png"]]'
+    change('designer-kind', 'image')
+    b.click('designer-add')
+    b.choose_files('designer-image-file', image_files)
+    b.wait("$('designer-art').querySelector('img')?.naturalWidth === 1")
+    change('designer-kind', 'photo')
+    b.click('designer-add')
+    b.choose_files('designer-photo-file', image_files)
+    b.wait("Array.from($('designer-art').querySelectorAll('img')).filter(img => img.naturalWidth === 1).length === 2")
+    b.click('designer-delete')
+    assert 'Photo field' not in b.text('designer-layers')
+
+    b.js('window.confirm = () => false')
+    b.click('designer-new')
+    assert title in b.text('designer-art')
+    b.upload('designer-file', 'bad.xml', '<?xml version="1.0"?><CardDocument>')
+    b.wait_contains('designer-notice', 'malformed XML')
+    b.click('designer-export')
+    b.wait_text('designer-notice', 'XML downloaded.')
+    raw = b.download_path('badge.xml').read_bytes()
+    assert raw.startswith(b'\xff\xfe')
+    root = ET.fromstring(raw)
+    properties = [{p.attrib['name']: p.attrib['value'] for p in layer} for layer in root.find('DisplayItems')]
+    assert properties[1]['VendorExtension'] == 'keep'
+    assert properties[2]['LiveFormat'] == '300014'
+    assert properties[3]['Text'] == title
+    assert float(properties[3]['LocationX']) > 5 and float(properties[3]['Width']) > 40
+    asset = root.find('./Images/Image')
+    assert asset.attrib['Id'] == properties[4]['ImageId'] and asset.text == png
+    assert 'Sample only' not in raw.decode('utf-16')
+    b.click('designer-new')
+    b.wait("$('designer-layers').options.length === 1")
+
+    encoded = json.dumps(base64.b64encode(raw).decode())
+    b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "reopened.xml"]]')
+    b.wait_contains('designer-art', title)
+    b.js('window.scrollTo(0, 0)')
+    b.fits_desktop_and_phone('designer', 950)
+
+
+def round_trip_net2_templates(b: Browser, directory: Path):
+    files = sorted(directory.rglob('*.xml'))
+    assert files, f'No XML templates in {directory}'
+    b.click('designer-tab')
+    b.shown('designer-tool')
+    page = b.cdp('DOM.getDocument')['root']['nodeId']
+    picker = b.cdp('DOM.querySelector', {'nodeId': page, 'selector': '#designer-file'})['nodeId']
+    for file in files:
+        raw = file.read_bytes()
+        original = ET.fromstring(raw.decode('utf-16' if raw.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'))
+        b.cdp('DOM.setFileInputFiles', {'nodeId': picker, 'files': [str(file.resolve())]})
+        b.wait(f"$('designer-name').value === {json.dumps(file.stem)}")
+        b.wait(f"$('designer-layers').length === {len(original.find('DisplayItems'))}")
+        assets = {image.attrib['Id'] for image in original.findall('./Images/Image')}
+        image_count = sum(p.attrib['value'] in assets for p in original.findall(
+            "./DisplayItems/DisplayItem/Property[@name='ImageId']"))
+        b.wait(f"""Array.from($('designer-art').querySelectorAll('img'))
+            .filter(img => img.naturalWidth > 0).length === {image_count}""")
+        b.click('designer-export')
+        exported = ET.parse(b.download_path(file.name)).getroot()
+        assert ET.tostring(exported) == ET.tostring(original), file.name
+        print(f'passed: {file.name} loaded, rendered its images and round-tripped')
+
+
 SCENARIOS = [
     reading_and_copying_a_card,
     batch_assign_from_a_spreadsheet,
@@ -1249,6 +1374,7 @@ SCENARIOS = [
     reader_feedback_waits_for_the_saved_card,
     managing_people,
     manage_release_workflows,
+    designing_a_net2_card,
     unplugging_and_browsers_without_webhid,
 ]
 
@@ -1263,6 +1389,8 @@ def main():
             scenario(browser)
             assert browser.js('return errors') == [], (scenario.__name__, browser.js('return errors'))
             print('passed:', scenario.__name__.replace('_', ' '))
+        if len(sys.argv) > 1:
+            round_trip_net2_templates(browser, Path(sys.argv[1]))
     print(f'Static site smoke test passed: {len(SCENARIOS)} scenarios.')
 
 

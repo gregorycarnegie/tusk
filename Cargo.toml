@@ -1,6 +1,6 @@
 [package]
 name = "tusk"
-version = "0.6.1"
+version = "0.7.0-beta.1"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -39,14 +39,20 @@ js-sys = "0.3.107"
 web-sys = { version = "0.3.107", features = [
     "Clipboard",
     "console",
+    "CssStyleDeclaration",
+    "Crypto",
     "Document",
+    "DomParser",
+    "DomRect",
     "Element",
     "HtmlCollection",
     "HtmlElement",
     "HtmlButtonElement",
     "HtmlInputElement",
+    "HtmlImageElement",
     "HtmlSelectElement",
     "HtmlAnchorElement",
+    "HtmlFieldSetElement",
     "File",
     "FileList",
     "Blob",
@@ -68,6 +74,8 @@ web-sys = { version = "0.3.107", features = [
     "Navigator",
     "Window",
     "Location",
+    "MouseEvent",
+    "PointerEvent",
     "AbortSignal",
     "CanvasRenderingContext2d",
     "HtmlCanvasElement",
@@ -77,6 +85,8 @@ web-sys = { version = "0.3.107", features = [
     "Request",
     "RequestInit",
     "Response",
+    "SupportedType",
+    "XmlSerializer",
 ] }
 
 # Host tests: `cargo test`. proptest does not build for wasm32.

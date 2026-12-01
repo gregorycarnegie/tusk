@@ -128,6 +128,7 @@ pub fn start() {
     crate::portrait_client::setup(state.clone());
     crate::people_client::setup(state.clone());
     crate::manage_client::setup(state.clone());
+    crate::designer_client::setup();
     crate::batch_client::setup(state.clone());
     render(&state.borrow());
     on_click("theme", toggle_theme);

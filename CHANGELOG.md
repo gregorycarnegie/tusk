@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Card Designer** opens existing Net2 XML templates or starts a blank card.
+  Edit and arrange text, images and live fields, preview with sample names and
+  photos, and download the design as UTF-16 XML. All five sample templates
+  round-tripped in Chrome. Importing into Net2 and printing still need a
+  real-system check.
+
 ## [0.6.1] - 2026-11-27
 
 ### Fixed

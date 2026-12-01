@@ -61,6 +61,7 @@ pub enum Tool {
     Manage,
     Batch,
     Portraits,
+    Designer,
 }
 
 /// Signed in to Net2. Kept in memory only, so a reload signs out.
