@@ -201,6 +201,15 @@ window.fetch = async (url, init = {}) => {
         }
         return reply(200, net2.permissions[m[1]]);
     }
+    if ((m = route(/^\/users\/(\d+)\/image$/, 'GET'))) {
+        const photo = net2.previewImages?.[m[1]];
+        if (!photo) return reply(404);
+        if (init.headers.get('Accept') !== 'image/*') return reply(406);
+        const bytes = Uint8Array.from(atob(photo), c => c.charCodeAt(0));
+        const image = new Response(bytes, {headers: {'Content-Type': 'image/png'}});
+        if (net2.holdPreviewImage) return new Promise(resolve => net2.releasePreviewImage = () => resolve(image));
+        return image;
+    }
     if ((m = route(/^\/users\/(\d+)\/image$/, 'PUT'))) {
         net2.images[m[1]] = body.base64Data;
         return reply(204);
@@ -1268,8 +1277,13 @@ def designing_a_net2_card(b: Browser):
             </DisplayItem>
         </DisplayItems></CardDocument>''')
     b.wait_contains('designer-notice', 'limited preview')
-    change('designer-layers', '2')
+    b.js("""const layer = document.querySelector('#designer-art [data-layer="2"]');
+        layer.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, button: 2, clientX: 260, clientY: 310}));
+    """)
+    b.wait("$('designer-context').matches(':popover-open')")
     assert b.js("return $('designer-text').value") == 'Badge & title'
+    b.click('designer-edit-properties')
+    b.wait("!$('designer-context').matches(':popover-open') && document.activeElement.id === 'designer-properties'")
     title = 'Élodie & <style> – 留'
     change('designer-text', title)
     b.wait_text('designer-art', title)
@@ -1285,7 +1299,12 @@ def designing_a_net2_card(b: Browser):
                                                'clickCount': 1, 'x': x + dx, 'y': y})
         return float(b.js(f"return $('{axis}').value"))
 
-    assert drag('#designer-art [data-layer="2"]', 'designer-x') > 5
+    moved = drag('#designer-art [data-layer="2"]', 'designer-x')
+    assert moved > 5
+    b.click('designer-undo')
+    assert b.js("return $('designer-x').value") == '5'
+    b.js("""window.dispatchEvent(new KeyboardEvent('keydown', {key: 'z', ctrlKey: true, shiftKey: true, cancelable: true}));""")
+    assert float(b.js("return $('designer-x').value")) == moved
     assert drag('#designer-handle', 'designer-width') > 40
     change('designer-kind', 'name')
     b.click('designer-add')
@@ -1301,6 +1320,10 @@ def designing_a_net2_card(b: Browser):
     change('designer-kind', 'image')
     b.click('designer-add')
     b.choose_files('designer-image-file', image_files)
+    b.wait("$('designer-art').querySelector('img')?.naturalWidth === 1")
+    b.click('designer-undo')
+    b.wait("!$('designer-art').querySelector('img')")
+    b.click('designer-redo')
     b.wait("$('designer-art').querySelector('img')?.naturalWidth === 1")
     change('designer-kind', 'photo')
     b.click('designer-add')
@@ -1361,6 +1384,128 @@ def round_trip_net2_templates(b: Browser, directory: Path):
         print(f'passed: {file.name} loaded, rendered its images and round-tripped')
 
 
+def designing_net2_photo_corners(b: Browser):
+    def change(id, value):
+        b.js(f"$('{id}').value = {json.dumps(value)}; $('{id}').dispatchEvent(new Event('change'))")
+
+    def pixels():
+        b.wait("!!document.querySelector('[data-corners-for]')?.naturalWidth")
+        return b.js("""const mask = document.querySelector('[data-corners-for]');
+            const canvas = document.createElement('canvas');
+            canvas.width = mask.naturalWidth;
+            canvas.height = mask.naturalHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(mask, 0, 0);
+            const positions = [[0, 0], [canvas.width / 2, canvas.height / 2],
+                [3.25 * .35 / 31 * canvas.width, 3.25 * .35 / 25 * canvas.height]];
+            return positions.map(([x, y]) => Array.from(ctx.getImageData(x, y, 1, 1).data));
+        """)
+
+    b.click('designer-tab', 'designer-new')
+    b.shown('designer-tool')
+    b.wait("$('designer-layers').options.length === 1")
+    change('designer-color', '#e5c08b')
+    change('designer-kind', 'photo')
+    b.click('designer-add')
+    assert b.js("return $('designer-corner-fill').value") == '#e5c08b'
+    change('designer-corner-style', 'rounded')
+    change('designer-corner-size', '3.25')
+    change('designer-corner-fill', '#40516a')
+    change('designer-width', '31')
+    change('designer-height', '25')
+    assert pixels() == [[64, 81, 106, 255], [0, 0, 0, 0], [0, 0, 0, 0]]
+    change('designer-corner-style', 'chamfered')
+    assert pixels() == [[64, 81, 106, 255], [0, 0, 0, 0], [64, 81, 106, 255]]
+    b.click('designer-undo')
+    assert pixels()[2] == [0, 0, 0, 0]
+    b.click('designer-redo')
+    assert pixels()[2] == [64, 81, 106, 255]
+    preview = b.js("return document.querySelector('[data-corners-for]').src.split(',')[1]")
+    change('designer-name', 'corner-mask')
+    b.click('designer-export')
+    raw = b.download_path('corner-mask.xml').read_bytes()
+    xml = ET.fromstring(raw)
+    card, photo, overlay = xml.findall('./DisplayItems/DisplayItem')
+    assert card.attrib['ItemType'].endswith('.CardItem')
+    assert photo.attrib['ItemType'].endswith('.ContentImageItem')
+    assert overlay.attrib['ItemType'].endswith('.ImageItem')
+    photo_props = {p.attrib['name']: p.attrib['value'] for p in photo}
+    overlay_props = {p.attrib['name']: p.attrib['value'] for p in overlay}
+    assert photo_props['LiveField'] == 'ImageData'
+    assert all(photo_props[key] == overlay_props[key] for key in ('LocationX', 'LocationY', 'Width', 'Height'))
+    assert overlay_props['ImageFill'] == 'Stretch' and overlay_props['Locked'] == 'True'
+    asset, = xml.findall('./Images/Image')
+    assert asset.attrib['Id'] == overlay_props['ImageId'] and asset.text == preview
+
+    encoded = json.dumps(base64.b64encode(raw).decode())
+    b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "corners-reopened.xml"]]')
+    b.wait("$('designer-name').value === 'corners-reopened'")
+    assert b.js("return $('designer-layers').options.length") == 2
+    change('designer-layers', '1')
+    assert b.js("return $('designer-corner-style').value") == 'chamfered'
+    assert pixels()[2] == [64, 81, 106, 255]
+    assert b.js("return document.querySelector('[data-corners-for]').src.split(',')[1]") == preview
+    b.fits_desktop_and_phone('designer-corners', 950, 'designer-corners')
+    change('designer-corner-style', 'square')
+    assert b.js("return !document.querySelector('[data-corners-for]')")
+    b.click('designer-export')
+    square = ET.parse(b.download_path('corners-reopened.xml'))
+    assert not square.findall('./Images/Image')
+    assert len(square.findall('./DisplayItems/DisplayItem')) == 2
+
+
+def previewing_live_net2_data_in_designer(b: Browser):
+    def change(id, value):
+        b.js(f"$('{id}').value = {json.dumps(value)}; $('{id}').dispatchEvent(new Event('change'))")
+
+    b.click('designer-new')
+    b.wait("$('designer-layers').length === 1")
+    change('designer-name', 'live-preview')
+    change('designer-kind', 'name')
+    b.click('designer-add', 'designer-add')
+    change('designer-field', 'position')
+    b.click('designer-add')
+    change('designer-field', 'personnel')
+    change('designer-kind', 'photo')
+    b.click('designer-add')
+    sample = b.text('designer-art')
+
+    b.js("""net2.calls = []; net2.edited[8] = {
+        id: 8, firstName: 'Live', middleName: 'Middle', lastName: 'Person', hasImage: true,
+        customFields: [{id: 10, value: 'Net2 position'}, {id: 14, value: 'NET2-09876'}],
+    };
+    net2.previewImages = {8: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMB/6X3lS8AAAAASUVORK5CYII='};
+    """)
+    change('designer-source', 'net2')
+    b.wait("!$('designer-live-controls').hidden")
+    assert b.js("return net2.calls.filter(c => c.path.startsWith('/users'))") == []
+    b.click('designer-live-load')
+    b.wait("!$('designer-live-person').disabled")
+    change('designer-live-person', '8')
+    b.wait_contains('designer-art', 'Live Middle Person')
+    b.wait_contains('designer-art', 'Net2 position')
+    b.wait_contains('designer-art', 'NET2-09876')
+    b.wait("$('designer-art').querySelector('img')?.naturalWidth === 1")
+    assert b.js("return net2.calls.filter(c => c.path.startsWith('/users')).map(c => [c.method, c.path])") == [
+        ['GET', '/users'], ['GET', '/users/8'], ['GET', '/users/8/image'],
+    ]
+    b.click('designer-export')
+    raw = b.download_path('live-preview.xml').read_text(encoding='utf-16')
+    assert not any(text in raw for text in ['Live Middle Person', 'Net2 position', 'NET2-09876', 'iVBORw0KGgo'])
+    assert 'ImageData' in raw
+
+    b.js("net2.holdPreviewImage = true")
+    change('designer-live-person', '')
+    change('designer-live-person', '8')
+    b.wait("!!net2.releasePreviewImage")
+    b.click('net2-disconnect')
+    b.js("net2.releasePreviewImage()")
+    b.wait("!$('designer-live-sign-in').hidden && $('designer-live-person').options.length === 1")
+    assert 'Live Middle Person' not in b.text('designer-art')
+    change('designer-source', 'sample')
+    b.wait_text('designer-art', sample)
+
+
 SCENARIOS = [
     reading_and_copying_a_card,
     batch_assign_from_a_spreadsheet,
@@ -1375,6 +1520,8 @@ SCENARIOS = [
     managing_people,
     manage_release_workflows,
     designing_a_net2_card,
+    designing_net2_photo_corners,
+    previewing_live_net2_data_in_designer,
     unplugging_and_browsers_without_webhid,
 ]
 

@@ -75,6 +75,7 @@ web-sys = { version = "0.3.107", features = [
     "Window",
     "Location",
     "MouseEvent",
+    "KeyboardEvent",
     "PointerEvent",
     "AbortSignal",
     "CanvasRenderingContext2d",

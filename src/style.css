@@ -431,7 +431,8 @@
       border-radius: 3% / 4.8%; box-shadow: 0 9px 24px rgb(0 0 0 / .2);
     }
     #designer-art { position: absolute; inset: 0; }
-    .designer-layer, .designer-selection { position: absolute; }
+    .designer-layer, .designer-selection, .designer-corner-image { position: absolute; }
+    .designer-corner-image { pointer-events: none; }
     .designer-layer { overflow: hidden; }
     .designer-layer[data-layer]:not([data-layer="0"]) { cursor: move; touch-action: none; }
     .designer-layer img { display: block; width: 100%; height: 100%; pointer-events: none; }
@@ -451,6 +452,15 @@
     .designer-sample { padding: 12px 16px; border-top: 1px solid var(--border); }
     .designer-sample summary { font-size: .88rem; font-weight: 600; cursor: pointer; }
     .designer-sample fieldset { padding: 12px 0 4px; border: 0; }
+    .designer-source { margin-top: 10px; max-width: 18rem; }
+    .designer-live { display: grid; justify-items: start; gap: 10px; padding-block-start: 10px; }
+    .designer-live .entry { width: min(100%, 24rem); }
+    #designer-context {
+      position: fixed; inset: auto; margin: 0; padding: 4px; color: var(--text);
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+      box-shadow: var(--shadow);
+    }
+    #designer-properties { scroll-margin-top: 11rem; }
     .designer-controls { display: grid; gap: 9px; }
     .designer-controls .pane-title, .designer-preview-head .pane-title { margin: 0; }
     .designer-controls select {

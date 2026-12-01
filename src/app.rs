@@ -1084,6 +1084,24 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                     >
                 </label>
                 <div class="designer-actions">
+                    <button
+                        id="designer-undo"
+                        type="button"
+                        class="secondary small"
+                        disabled=""
+                        title="Undo (Ctrl or Cmd+Z)"
+                    >
+                        "Undo"
+                    </button>
+                    <button
+                        id="designer-redo"
+                        type="button"
+                        class="secondary small"
+                        disabled=""
+                        title="Redo (Ctrl or Cmd+Shift+Z)"
+                    >
+                        "Redo"
+                    </button>
                     <button id="designer-new" type="button" class="secondary small">
                         "New card"
                     </button>
@@ -1122,7 +1140,14 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                         </div>
                     </div>
                     <details class="designer-sample">
-                        <summary>"Sample data"</summary>
+                        <summary>"Preview data"</summary>
+                        <label class="entry designer-source">
+                            <span>"Source"</span>
+                            <select id="designer-source">
+                                <option value="sample">"Sample data"</option>
+                                <option value="net2">"Live Net2 data"</option>
+                            </select>
+                        </label>
                         <fieldset
                             id="designer-sample"
                             class="designer-fields"
@@ -1163,6 +1188,36 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                 </button>
                             </div>
                         </fieldset>
+                        <div id="designer-live" class="designer-live" hidden="">
+                            <button
+                                id="designer-live-sign-in"
+                                type="button"
+                                class="secondary small"
+                                popovertarget="net2-panel"
+                            >
+                                "Sign in to Net2"
+                            </button>
+                            <div
+                                id="designer-live-controls"
+                                class="designer-live"
+                                hidden=""
+                            >
+                                <button
+                                    id="designer-live-load"
+                                    type="button"
+                                    class="secondary small"
+                                >
+                                    "Load people"
+                                </button>
+                                <label class="entry">
+                                    <span>"Person"</span>
+                                    <select id="designer-live-person" disabled="">
+                                        <option value="">"Choose a person"</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <p id="designer-live-status" class="hint" role="status"></p>
+                        </div>
                     </details>
                 </div>
                 <fieldset
@@ -1209,7 +1264,12 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                             "Delete"
                         </button>
                     </div>
-                    <div id="designer-properties" class="designer-fields">
+                    <div
+                        id="designer-properties"
+                        class="designer-fields"
+                        tabindex="-1"
+                        aria-label="Layer properties"
+                    >
                         <div id="designer-bounds" class="designer-fields designer-wide">
                             for (id, label, min, max) in [
                                 ("designer-x", "X (mm)", "-1000", "1000"),
@@ -1323,6 +1383,48 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                 "Clear image"
                             </button>
                         </div>
+                        <div
+                            id="designer-corners"
+                            class="designer-fields designer-wide"
+                            hidden=""
+                        >
+                            <label class="entry designer-wide">
+                                <span>"Corners"</span>
+                                <select id="designer-corner-style">
+                                    <option value="square">"Square"</option>
+                                    <option value="rounded">"Rounded"</option>
+                                    <option value="chamfered">"Chamfered"</option>
+                                </select>
+                            </label>
+                            <div
+                                id="designer-corner-detail"
+                                class="designer-fields designer-wide"
+                                hidden=""
+                            >
+                                <label class="entry">
+                                    <span>"Corner size (mm)"</span>
+                                    <input
+                                        id="designer-corner-size"
+                                        type="number"
+                                        value="2.5"
+                                        min="0.01"
+                                        max="500"
+                                        step="0.01"
+                                    >
+                                </label>
+                                <label class="entry">
+                                    <span>"Corner fill"</span>
+                                    <input
+                                        id="designer-corner-fill"
+                                        type="color"
+                                        value="#ffffff"
+                                    >
+                                </label>
+                                <p class="hint designer-wide">
+                                    "Match the solid colour behind the image. The size is capped at half the shorter side."
+                                </p>
+                            </div>
+                        </div>
                         <label
                             id="designer-lock-option"
                             class="designer-wide designer-font-style"
@@ -1332,6 +1434,16 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                         </label>
                     </div>
                 </fieldset>
+            </div>
+            <div id="designer-context" popover="auto" aria-label="Layer actions">
+                <button
+                    id="designer-edit-properties"
+                    type="button"
+                    class="secondary small"
+                    autofocus=""
+                >
+                    "Properties"
+                </button>
             </div>
         </section>
     })

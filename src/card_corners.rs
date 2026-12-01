@@ -1,0 +1,121 @@
+//! An opaque corner fill with a transparent centre. Net2 draws it as a
+//! regular image on top of the photo or artwork underneath.
+use wasm_bindgen::JsCast;
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum CornerStyle {
+    Rounded,
+    Chamfered,
+}
+
+impl CornerStyle {
+    pub fn value(self) -> &'static str {
+        match self {
+            Self::Rounded => "rounded",
+            Self::Chamfered => "chamfered",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "rounded" => Some(Self::Rounded),
+            "chamfered" => Some(Self::Chamfered),
+            _ => None,
+        }
+    }
+}
+
+const MARKER: &str = "Tusk corners ";
+pub const DEFAULT_SIZE: f64 = 2.5;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Corners {
+    pub style: CornerStyle,
+    pub size: f64,
+    pub rgb: u32,
+}
+
+impl Corners {
+    // Keep the settings in a regular Net2 image name so Tusk can reopen them.
+    pub fn name(self) -> String {
+        format!(
+            "{MARKER}{} {} #{:06x}",
+            self.style.value(),
+            self.size,
+            self.rgb
+        )
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        let mut parts = name.strip_prefix(MARKER)?.split_ascii_whitespace();
+        let style = CornerStyle::parse(parts.next()?)?;
+        let size: f64 = parts.next()?.parse().ok()?;
+        let rgb = parts.next()?.strip_prefix('#')?;
+        if !(0.01..=500.0).contains(&size) || rgb.len() != 6 || parts.next().is_some() {
+            return None;
+        }
+        Some(Self {
+            style,
+            size,
+            rgb: u32::from_str_radix(rgb, 16).ok()?,
+        })
+    }
+
+    pub fn image(self, width: f64, height: f64) -> Result<String, String> {
+        let failure = || "Could not draw the corner image.".to_owned();
+        let doc = web_sys::window().unwrap().document().unwrap();
+        let canvas: HtmlCanvasElement = doc
+            .create_element("canvas")
+            .map_err(|_| failure())?
+            .unchecked_into();
+        let scale = (600.0_f64 / 25.4).min(2048.0 / width.max(height));
+        canvas.set_width((width * scale).round().max(1.0) as u32);
+        canvas.set_height((height * scale).round().max(1.0) as u32);
+        let ctx: CanvasRenderingContext2d = canvas
+            .get_context("2d")
+            .ok()
+            .flatten()
+            .ok_or_else(failure)?
+            .unchecked_into();
+        ctx.set_transform(
+            f64::from(canvas.width()) / width,
+            0.0,
+            0.0,
+            f64::from(canvas.height()) / height,
+            0.0,
+            0.0,
+        )
+        .map_err(|_| failure())?;
+        ctx.set_fill_style_str(&format!("#{:06x}", self.rgb));
+        ctx.fill_rect(0.0, 0.0, width, height);
+        ctx.set_global_composite_operation("destination-out")
+            .map_err(|_| failure())?;
+        ctx.begin_path();
+        let r = self.size.min(width.min(height) / 2.0);
+        match self.style {
+            CornerStyle::Rounded => ctx
+                .round_rect_with_f64(0.0, 0.0, width, height, r)
+                .map_err(|_| failure())?,
+            CornerStyle::Chamfered => {
+                ctx.move_to(r, 0.0);
+                for (x, y) in [
+                    (width - r, 0.0),
+                    (width, r),
+                    (width, height - r),
+                    (width - r, height),
+                    (r, height),
+                    (0.0, height - r),
+                    (0.0, r),
+                ] {
+                    ctx.line_to(x, y);
+                }
+                ctx.close_path();
+            }
+        }
+        ctx.fill();
+        canvas
+            .to_data_url_with_type("image/png")
+            .map_err(|_| failure())
+    }
+}

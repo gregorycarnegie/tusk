@@ -1,11 +1,14 @@
 //! Net2 template XML. Keep the imported document so an edit only touches
 //! the properties it changes, including when the preview cannot draw a layer.
-use std::{collections::HashMap, fmt::Write};
+use std::{cell::RefCell, collections::HashMap, fmt::Write, rc::Rc};
 
 use js_sys::{Array, Uint8Array};
+use wasm_bindgen::JsCast;
 use web_sys::{
     Blob, BlobPropertyBag, Document, DomParser, Element, SupportedType, Url, XmlSerializer,
 };
+
+use crate::card_corners::Corners;
 
 pub const MAX_XML_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
@@ -123,6 +126,27 @@ pub const BOUNDS: [&str; 4] = ["LocationX", "LocationY", "Width", "Height"];
 pub struct Layer(Element);
 
 impl Layer {
+    fn new(doc: &Document, kind: Kind) -> Self {
+        let layer = Self(doc.create_element("DisplayItem").unwrap());
+        layer
+            .0
+            .set_attribute("ItemType", &format!("{PREFIX}{}", kind.xml_name()))
+            .unwrap();
+        for (name, value) in [
+            ("ForeColour", "-16777216"),
+            ("BackColour", "0"),
+            ("BorderColour", "-16777216"),
+            ("BorderSize", "0"),
+            ("BorderStyle", "Solid"),
+            ("Transparency", "100"),
+            ("Locked", "False"),
+            ("OriginIndex", "0"),
+        ] {
+            layer.set(name, value);
+        }
+        layer
+    }
+
     pub fn kind(&self) -> Kind {
         let name = self.0.get_attribute("ItemType").unwrap_or_default();
         [
@@ -177,6 +201,25 @@ impl Layer {
             .enumerate()
             .all(|(i, number)| ((if i < 2 { -1000.0 } else { 0.01 })..=1000.0).contains(number))
             .then_some(bounds)
+    }
+
+    pub fn supports_corners(&self) -> bool {
+        matches!(self.kind(), Kind::Photo | Kind::Image)
+            && matches!(self.get("ShapeType").as_str(), "" | "Rectangle")
+            && matches!(self.get("OriginIndex").as_str(), "" | "0")
+            && self.bounds().is_some()
+    }
+
+    fn image_defaults(&self, fill: &str, label: &str) {
+        for (name, value) in [
+            ("ShapeType", "Rectangle"),
+            ("GradientFill", "Left_Right"),
+            ("ImageFill", fill),
+            ("LabelId", label),
+            ("ImageId", " "),
+        ] {
+            self.set(name, value);
+        }
     }
 
     pub fn live_key(&self) -> &'static str {
@@ -261,7 +304,20 @@ pub struct Template {
     doc: Document,
     items: Element,
     images: Element,
-    previews: HashMap<String, PreviewImage>,
+    previews: HashMap<String, Rc<PreviewImage>>,
+    corners: Vec<LayerCorners>,
+}
+
+struct LayerCorners {
+    layer: Element,
+    settings: Corners,
+    mask: RefCell<Option<CornerMask>>,
+}
+
+#[derive(Clone)]
+struct CornerMask {
+    size: [f64; 2],
+    url: Rc<str>,
 }
 
 impl Template {
@@ -313,6 +369,7 @@ impl Template {
             items,
             images,
             previews: HashMap::new(),
+            corners: Vec::new(),
         };
         if template.len() > MAX_LAYERS {
             return Err("This template has more than 250 layers.".into());
@@ -326,16 +383,50 @@ impl Template {
         {
             return Err("The template needs one card background with valid dimensions.".into());
         }
+        template.restore_corners();
         for node in children(&template.images).filter(|node| node.tag_name() == "Image") {
             if let Some(id) = node.get_attribute("Id")
                 && let Some(data) = node.text_content()
                 && let Ok(bytes) = Uint8Array::from_base64(&data)
                 && let Ok(image) = PreviewImage::new(&bytes)
             {
-                template.previews.entry(id).or_insert(image);
+                template
+                    .previews
+                    .entry(id)
+                    .or_insert_with(|| Rc::new(image));
             }
         }
         Ok(template)
+    }
+
+    pub fn snapshot(&self) -> Self {
+        let doc: Document = self
+            .doc
+            .clone_node_with_deep(true)
+            .unwrap()
+            .unchecked_into();
+        let root = doc.document_element().unwrap();
+        let child = |tag| children(&root).find(|node| node.tag_name() == tag).unwrap();
+        let items = child("DisplayItems");
+        let images = child("Images");
+        let corners = children(&self.items)
+            .zip(children(&items))
+            .filter_map(|(original, layer)| {
+                let entry = self.applied_corners(&Layer(original))?;
+                Some(LayerCorners {
+                    layer,
+                    settings: entry.settings,
+                    mask: RefCell::new(entry.mask.borrow().clone()),
+                })
+            })
+            .collect();
+        Self {
+            doc,
+            items,
+            images,
+            previews: self.previews.clone(),
+            corners,
+        }
     }
 
     pub fn len(&self) -> u32 {
@@ -355,6 +446,96 @@ impl Template {
         self.previews
             .get(&layer.get("ImageId"))
             .map(|image| image.url.as_str())
+    }
+
+    fn applied_corners(&self, layer: &Layer) -> Option<&LayerCorners> {
+        self.corners
+            .iter()
+            .find(|entry| entry.layer.is_same_node(Some(&layer.0)))
+    }
+
+    pub fn corners(&self, layer: &Layer) -> Option<Corners> {
+        self.applied_corners(layer).map(|entry| entry.settings)
+    }
+
+    pub fn set_corners(&mut self, layer: &Layer, settings: Option<Corners>) {
+        self.corners
+            .retain(|entry| !entry.layer.is_same_node(Some(&layer.0)));
+        if let Some(settings) = settings {
+            self.corners.push(LayerCorners {
+                layer: layer.0.clone(),
+                settings,
+                mask: RefCell::new(None),
+            });
+        }
+    }
+
+    pub fn corner_image(&self, layer: &Layer) -> Result<Option<Rc<str>>, String> {
+        let Some(entry) = self.applied_corners(layer) else {
+            return Ok(None);
+        };
+        let [_, _, width, height] = layer
+            .bounds()
+            .ok_or("The corner image needs valid dimensions.")?;
+        let size = [width, height];
+        let mut cache = entry.mask.borrow_mut();
+        if let Some(mask) = cache.as_ref().filter(|mask| mask.size == size) {
+            return Ok(Some(mask.url.clone()));
+        }
+        let url: Rc<str> = entry.settings.image(width, height)?.into();
+        *cache = Some(CornerMask {
+            size,
+            url: url.clone(),
+        });
+        Ok(Some(url))
+    }
+
+    fn restore_corners(&mut self) {
+        let layers: Vec<_> = children(&self.items).map(Layer).collect();
+        for (layer, overlay) in layers.iter().zip(layers.iter().skip(1)) {
+            let name = overlay.get("Text");
+            let Some(settings) = Corners::from_name(&name) else {
+                continue;
+            };
+            if !layer.supports_corners()
+                || Corners::from_name(&layer.get("Text")).is_some()
+                || overlay.kind() != Kind::Image
+                || layer.bounds() != overlay.bounds()
+                || [
+                    ("ShapeType", "Rectangle"),
+                    ("OriginIndex", "0"),
+                    ("Locked", "True"),
+                    ("ImageFill", "Stretch"),
+                    ("Transparency", "100"),
+                    ("BorderSize", "0"),
+                ]
+                .into_iter()
+                .any(|(property, value)| overlay.get(property) != value)
+            {
+                continue;
+            }
+            let id = overlay.get("ImageId");
+            let asset = children(&self.images).find(|node| {
+                node.tag_name() == "Image"
+                    && node.get_attribute("Id").as_deref() == Some(&id)
+                    && node.get_attribute("Name").as_deref() == Some(&name)
+            });
+            let Some(png) = asset.and_then(|node| node.text_content()).filter(|text| {
+                text.starts_with("iVBORw0KGgo") && Uint8Array::from_base64(text).is_ok()
+            }) else {
+                continue;
+            };
+            self.set_corners(layer, Some(settings));
+            if let Some(entry) = self.applied_corners(layer) {
+                let [_, _, width, height] = layer.bounds().unwrap();
+                *entry.mask.borrow_mut() = Some(CornerMask {
+                    size: [width, height],
+                    url: format!("data:image/png;base64,{png}").into(),
+                });
+            }
+            overlay.0.remove();
+            self.remove_unused_image(&id);
+        }
     }
 
     pub fn has_preview_limits(&self) -> bool {
@@ -377,11 +558,7 @@ impl Template {
 
     pub fn add(&self, kind: Kind) -> u32 {
         let index = self.len();
-        let layer = Layer(self.doc.create_element("DisplayItem").unwrap());
-        layer
-            .0
-            .set_attribute("ItemType", &format!("{PREFIX}{}", kind.xml_name()))
-            .unwrap();
+        let layer = Layer::new(&self.doc, kind);
         let (width, height) = self.dimensions();
         let (w, h) = match kind {
             Kind::Photo => (0.26, 0.58),
@@ -396,18 +573,6 @@ impl Template {
         ];
         for (name, value) in BOUNDS.into_iter().zip(bounds) {
             layer.set(name, &format!("{value:.2}"));
-        }
-        for (name, value) in [
-            ("ForeColour", "-16777216"),
-            ("BackColour", "0"),
-            ("BorderColour", "-16777216"),
-            ("BorderSize", "0"),
-            ("BorderStyle", "Solid"),
-            ("Transparency", "100"),
-            ("Locked", "False"),
-            ("OriginIndex", "0"),
-        ] {
-            layer.set(name, value);
         }
         if kind.is_text() {
             for (name, value) in [
@@ -426,24 +591,11 @@ impl Template {
                 layer.set_live_key("full");
             }
         } else {
-            for (name, value) in [
-                ("ShapeType", "Rectangle"),
-                ("GradientFill", "Left_Right"),
-                (
-                    "ImageFill",
-                    if kind == Kind::Photo {
-                        "Stretch"
-                    } else {
-                        "Fit"
-                    },
-                ),
-                ("LabelId", if kind == Kind::Photo { "300001" } else { "0" }),
-                ("ImageId", " "),
-            ] {
-                layer.set(name, value);
-            }
             if kind == Kind::Photo {
+                layer.image_defaults("Stretch", "300001");
                 layer.set("LiveField", "ImageData");
+            } else {
+                layer.image_defaults("Fit", "0");
             }
         }
         self.items.append_child(&layer.0).unwrap();
@@ -460,6 +612,7 @@ impl Template {
 
     pub fn delete(&mut self, index: u32) {
         let layer = self.layer(index).unwrap();
+        self.set_corners(&layer, None);
         layer.0.remove();
         self.remove_unused_image(&layer.get("ImageId"));
     }
@@ -492,6 +645,16 @@ impl Template {
 
     pub fn set_image(&mut self, layer: &Layer, data: Uint8Array, name: &str) -> Result<(), String> {
         let image = PreviewImage::new(&data)?;
+        let id = Self::embed_image(&self.images, &String::from(data.to_base64()), name)?;
+        self.previews.insert(id.clone(), Rc::new(image));
+        let old = layer.get("ImageId");
+        layer.set("ImageId", &id);
+        layer.set("Text", name);
+        self.remove_unused_image(&old);
+        Ok(())
+    }
+
+    fn embed_image(images: &Element, data: &str, name: &str) -> Result<String, String> {
         let mut random = [0; 19];
         web_sys::window()
             .unwrap()
@@ -505,24 +668,73 @@ impl Template {
             }
             write!(&mut id, "{byte:02X}").unwrap();
         }
-        let element = self.doc.create_element("Image").unwrap();
+        let element = images
+            .owner_document()
+            .unwrap()
+            .create_element("Image")
+            .unwrap();
         element.set_attribute("Id", &id).unwrap();
         element.set_attribute("Name", name).unwrap();
-        element.set_text_content(Some(&String::from(data.to_base64())));
-        self.images.append_child(&element).unwrap();
-        self.previews.insert(id.clone(), image);
-        let old = layer.get("ImageId");
-        layer.set("ImageId", &id);
-        layer.set("Text", name);
-        self.remove_unused_image(&old);
-        Ok(())
+        element.set_text_content(Some(data));
+        images.append_child(&element).unwrap();
+        Ok(id)
+    }
+
+    fn export_root(&self) -> Result<Element, String> {
+        let root = self.doc.document_element().unwrap();
+        if self.corners.is_empty() {
+            return Ok(root);
+        }
+        if self.len() as usize + self.corners.len() > MAX_LAYERS as usize {
+            return Err(
+                "This design would export more than 250 layers including corner images.".into(),
+            );
+        }
+        let copy: Element = root
+            .clone_node_with_deep(true)
+            .map_err(|_| "Could not copy the card for export.")?
+            .unchecked_into();
+        let items = children(&copy)
+            .find(|node| node.tag_name() == "DisplayItems")
+            .unwrap();
+        let images = children(&copy)
+            .find(|node| node.tag_name() == "Images")
+            .unwrap();
+        // Work backwards so inserting an overlay never shifts the next layer.
+        for index in (1..self.len()).rev() {
+            let layer = self.layer(index).unwrap();
+            let Some(settings) = self.corners(&layer) else {
+                continue;
+            };
+            let url = self
+                .corner_image(&layer)?
+                .ok_or("Could not draw the corner image.")?;
+            let png = url
+                .strip_prefix("data:image/png;base64,")
+                .ok_or("Could not encode the corner image.")?;
+            let name = settings.name();
+            let id = Self::embed_image(&images, png, &name)?;
+            let overlay = Layer::new(&self.doc, Kind::Image);
+            overlay.image_defaults("Stretch", "0");
+            for property in BOUNDS {
+                overlay.set(property, &layer.get(property));
+            }
+            overlay.set("ForeColour", "-1");
+            overlay.set("Locked", "True");
+            overlay.set("ImageId", &id);
+            overlay.set("Text", &name);
+            let after = items.children().item(index + 1);
+            items
+                .insert_before(&overlay.0, after.as_ref().map(|node| node.as_ref()))
+                .unwrap();
+        }
+        Ok(copy)
     }
 
     pub fn export(&self) -> Result<Vec<u8>, String> {
+        let root = self.export_root()?;
         let body = XmlSerializer::new()
-            .and_then(|serializer| {
-                serializer.serialize_to_string(&self.doc.document_element().unwrap())
-            })
+            .and_then(|serializer| serializer.serialize_to_string(&root))
             .map_err(|_| "Could not write the Net2 XML.")?;
         let bytes: Vec<_> = std::iter::once(0xfeffu16)
             .chain("<?xml version=\"1.0\" encoding=\"utf-16\"?>\r\n".encode_utf16())

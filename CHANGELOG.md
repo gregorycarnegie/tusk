@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   photos, and download the design as UTF-16 XML. All five sample templates
   round-tripped in Chrome. Importing into Net2 and printing still need a
   real-system check.
+- Round or chamfer photo and image corners in **Card Designer**. Net2 XML
+  exports draw the corners with a standard transparent PNG image layer.
+- Undo and redo design edits, and open layer properties from the preview
+  context menu. The optional live preview reads names, custom fields and
+  portraits through the existing Net2 sign-in.
 
 ## [0.6.1] - 2026-11-27
 

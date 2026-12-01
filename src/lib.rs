@@ -10,11 +10,15 @@ pub mod tsql;
 #[cfg(target_arch = "wasm32")]
 mod batch_client;
 #[cfg(target_arch = "wasm32")]
+mod card_corners;
+#[cfg(target_arch = "wasm32")]
 mod card_design;
 #[cfg(target_arch = "wasm32")]
 mod client;
 #[cfg(target_arch = "wasm32")]
 mod designer_client;
+#[cfg(target_arch = "wasm32")]
+mod designer_live;
 #[cfg(target_arch = "wasm32")]
 mod manage_client;
 #[cfg(target_arch = "wasm32")]

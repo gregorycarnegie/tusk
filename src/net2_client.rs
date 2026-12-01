@@ -68,10 +68,30 @@ async fn fetch(
     path: &str,
     body: Option<(&str, String)>,
 ) -> Result<String, Failure> {
+    let response = request(origin, token, method, path, body, "application/json").await?;
+    Ok(response_text(&response).await)
+}
+
+async fn response_text(response: &Response) -> String {
+    match response.text() {
+        Ok(text) => JsFuture::from(text).await.ok().and_then(|t| t.as_string()),
+        Err(_) => None,
+    }
+    .unwrap_or_default()
+}
+
+async fn request(
+    origin: &str,
+    token: Option<&str>,
+    method: &str,
+    path: &str,
+    body: Option<(&str, String)>,
+    accept: &str,
+) -> Result<Response, Failure> {
     // Signing in changes nothing, so a lost reply there is just unreachable.
     let write = token.is_some() && method != "GET";
     let headers = Headers::new().unwrap();
-    headers.set("Accept", "application/json").unwrap();
+    headers.set("Accept", accept).unwrap();
     if let Some(token) = token {
         headers
             .set("Authorization", &format!("Bearer {token}"))
@@ -93,21 +113,16 @@ async fn fetch(
         return Err(failure(message, write, true));
     };
     let response: Response = response.unchecked_into();
-    let text = match response.text() {
-        Ok(text) => JsFuture::from(text).await.ok().and_then(|t| t.as_string()),
-        Err(_) => None,
-    }
-    .unwrap_or_default();
     if !response.ok() {
         let retry = response.headers().get("Retry-After").ok().flatten();
         return Err(status_failure(
             response.status(),
             retry.as_deref(),
             write,
-            &text,
+            &response_text(&response).await,
         ));
     }
-    Ok(text)
+    Ok(response)
 }
 
 /// A sign-in body. A form post is a CORS simple request: no preflight. Net2's
@@ -126,9 +141,12 @@ fn form(fields: &[(&str, &str)]) -> Option<(&'static str, String)> {
 /// A session whose token is not `stale`: one another request already renewed,
 /// or a new one from the refresh token. None if signed out meanwhile or Net2
 /// will not renew, so a Disconnect is never undone by a late reply.
-async fn renewed(state: &Rc<RefCell<State>>, stale: &str) -> Option<Session> {
+async fn renewed(state: &Rc<RefCell<State>>, stale: &Session) -> Option<Session> {
     let current = state.borrow().net2.clone()?;
-    if current.token != stale {
+    if !Rc::ptr_eq(&current.login, &stale.login) {
+        return None;
+    }
+    if current.token != stale.token {
         return Some(current);
     }
     let refresh = current.refresh.as_deref()?;
@@ -148,7 +166,11 @@ async fn renewed(state: &Rc<RefCell<State>>, stale: &str) -> Option<Session> {
         ..current
     };
     let mut state = state.borrow_mut();
-    if state.net2.as_ref()?.token == stale {
+    let active = state.net2.as_ref()?;
+    if !Rc::ptr_eq(&active.login, &stale.login) {
+        return None;
+    }
+    if active.token == stale.token {
         state.net2 = Some(session);
     }
     state.net2.clone()
@@ -163,18 +185,61 @@ pub async fn call(
     path: &str,
     body: Option<&Value>,
 ) -> Result<String, Failure> {
-    let session = state.borrow().net2.clone();
-    let Some(Session { origin, token, .. }) = session else {
+    let response = authorized(state, method, path, body, "application/json").await?;
+    Ok(response_text(&response).await)
+}
+
+pub async fn user_image(
+    state: &Rc<RefCell<State>>,
+    id: i32,
+) -> Result<js_sys::Uint8Array, Failure> {
+    let response = authorized(state, "GET", &format!("/users/{id}/image"), None, "image/*").await?;
+    let unreadable = |_| failure("Could not read the Net2 photo.", false, false);
+    let bytes = JsFuture::from(response.array_buffer().map_err(unreadable)?)
+        .await
+        .map_err(unreadable)?;
+    Ok(js_sys::Uint8Array::new(&bytes))
+}
+
+async fn authorized(
+    state: &Rc<RefCell<State>>,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+    accept: &str,
+) -> Result<Response, Failure> {
+    let Some(mut session) = state.borrow().net2.clone() else {
         return Err(failure("Connect to Net2 first.", false, true));
     };
     let body = body.map(|body| ("application/json", body.to_string()));
-    let mut result = fetch(&origin, Some(&token), method, path, body.clone()).await;
+    let mut result = request(
+        &session.origin,
+        Some(&session.token),
+        method,
+        path,
+        body.clone(),
+        accept,
+    )
+    .await;
     if result.as_ref().is_err_and(|problem| problem.expired)
-        && let Some(session) = renewed(state, &token).await
+        && let Some(fresh) = renewed(state, &session).await
     {
-        result = fetch(&session.origin, Some(&session.token), method, path, body).await;
+        session = fresh;
+        result = request(
+            &session.origin,
+            Some(&session.token),
+            method,
+            path,
+            body,
+            accept,
+        )
+        .await;
     }
-    if result.as_ref().is_err_and(|problem| problem.expired) {
+    if result.as_ref().is_err_and(|problem| problem.expired)
+        && state.borrow().net2.as_ref().is_some_and(|active| {
+            Rc::ptr_eq(&active.login, &session.login) && active.token == session.token
+        })
+    {
         crate::portrait_client::forget_matches();
         crate::manage_client::forget_people();
         let mut state = state.borrow_mut();
@@ -557,6 +622,7 @@ async fn finish(state: Rc<RefCell<State>>, pending: Pending, reply: Result<Strin
     {
         let mut state = state.borrow_mut();
         state.net2 = Some(Session {
+            login: Rc::new(()),
             origin: origin.clone(),
             token,
             refresh,

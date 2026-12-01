@@ -1,16 +1,17 @@
 //! Local editor for Net2 card templates. Preview values never enter the XML.
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::VecDeque};
 
 use js_sys::Uint8Array;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{
     File, HtmlButtonElement, HtmlElement, HtmlFieldSetElement, HtmlImageElement, HtmlInputElement,
-    HtmlSelectElement, PointerEvent,
+    HtmlSelectElement, KeyboardEvent, MouseEvent, PointerEvent,
 };
 
 use crate::{
     batch_client::{save_file, stem},
+    card_corners::{CornerStyle, Corners, DEFAULT_SIZE},
     card_design::{
         BOUNDS, Kind, Layer, MAX_IMAGE_BYTES, MAX_LAYERS, MAX_XML_BYTES, PreviewImage, Template,
     },
@@ -50,9 +51,26 @@ struct Editor {
     selected: u32,
     portrait: Option<PreviewImage>,
     drag: Option<Drag>,
-    dirty: bool,
+    history: History,
     busy: bool,
 }
+
+#[derive(Default)]
+struct History {
+    undo: VecDeque<Checkpoint>,
+    redo: Vec<Checkpoint>,
+    revision: u64,
+    saved: u64,
+    next_revision: u64,
+}
+
+struct Checkpoint {
+    template: Template,
+    selected: u32,
+    revision: u64,
+}
+
+const HISTORY_LIMIT: usize = 30;
 
 struct Drag {
     pointer: i32,
@@ -72,7 +90,15 @@ fn edit(f: impl FnOnce(&mut Editor)) {
 }
 
 pub fn has_unsaved_changes() -> bool {
-    EDITOR.with_borrow(|editor| editor.as_ref().is_some_and(|editor| editor.dirty))
+    EDITOR.with_borrow(|editor| editor.as_ref().is_some_and(Editor::dirty))
+}
+
+pub fn draw_preview() {
+    EDITOR.with_borrow(|editor| {
+        if let Some(editor) = editor {
+            editor.draw();
+        }
+    });
 }
 
 fn input(id: &str) -> HtmlInputElement {
@@ -130,6 +156,18 @@ fn colour(value: u32) -> String {
 
 fn is_true(layer: &Layer, name: &str) -> bool {
     layer.get(name).eq_ignore_ascii_case("true")
+}
+
+fn layer_at(event: &MouseEvent) -> Option<u32> {
+    event
+        .target()?
+        .dyn_into::<web_sys::Element>()
+        .ok()?
+        .closest("[data-layer]")
+        .ok()??
+        .get_attribute("data-layer")?
+        .parse()
+        .ok()
 }
 
 fn render_text(node: &HtmlElement, layer: &Layer, value: &str, width: f64) {
@@ -209,7 +247,7 @@ impl Editor {
             selected: 0,
             portrait: None,
             drag: None,
-            dirty: false,
+            history: History::default(),
             busy: false,
         }
     }
@@ -227,8 +265,12 @@ impl Editor {
         }
     }
 
+    fn dirty(&self) -> bool {
+        self.history.revision != self.history.saved
+    }
+
     fn replace(&mut self, template: Template, name: &str) {
-        if self.dirty
+        if self.dirty()
             && !web_sys::window()
                 .unwrap()
                 .confirm_with_message(
@@ -241,7 +283,7 @@ impl Editor {
         self.template = template;
         self.selected = 0;
         self.drag = None;
-        self.dirty = false;
+        self.history = History::default();
         self.portrait = None;
         disabled("designer-clear-photo", true);
         input("designer-name").set_value(name);
@@ -260,14 +302,54 @@ impl Editor {
         );
     }
 
-    fn changed(&mut self) {
-        self.dirty = true;
+    fn snapshot(&self) -> Checkpoint {
+        Checkpoint {
+            template: self.template.snapshot(),
+            selected: self.selected,
+            revision: self.history.revision,
+        }
+    }
+
+    fn changed(&mut self, before: Checkpoint) {
+        if self.history.undo.len() == HISTORY_LIMIT {
+            self.history.undo.pop_front();
+        }
+        self.history.undo.push_back(before);
+        self.history.redo.clear();
+        self.history.next_revision += 1;
+        self.history.revision = self.history.next_revision;
         self.drag = None;
         self.render();
         self.preview_notice();
     }
 
+    fn step_history(&mut self, undo: bool) {
+        if self.busy || self.drag.is_some() {
+            return;
+        }
+        let next = if undo {
+            self.history.undo.pop_back()
+        } else {
+            self.history.redo.pop()
+        };
+        let Some(next) = next else { return };
+        let current = Checkpoint {
+            template: std::mem::replace(&mut self.template, next.template),
+            selected: std::mem::replace(&mut self.selected, next.selected),
+            revision: std::mem::replace(&mut self.history.revision, next.revision),
+        };
+        if undo {
+            self.history.redo.push(current);
+        } else {
+            self.history.undo.push_back(current);
+        }
+        self.render();
+        self.preview_notice();
+    }
+
     fn render(&self) {
+        disabled("designer-undo", self.history.undo.is_empty());
+        disabled("designer-redo", self.history.redo.is_empty());
         let list = select("designer-layers");
         list.set_text_content(None);
         // The last XML item draws on top. List layers front to back.
@@ -335,6 +417,15 @@ impl Editor {
         };
         let rgb = argb(&layer.get("ForeColour"), default) & 0xffffff;
         input("designer-color").set_value(&format!("#{rgb:06x}"));
+        element("designer-corners").set_hidden(!layer.supports_corners());
+        let settings = self.template.corners(&layer);
+        element("designer-corner-detail").set_hidden(settings.is_none());
+        select("designer-corner-style").set_value(settings.map_or("square", |c| c.style.value()));
+        input("designer-corner-size")
+            .set_value(&settings.map_or(DEFAULT_SIZE, |c| c.size).to_string());
+        let background = self.template.layer(0).unwrap().get("ForeColour");
+        let fill = settings.map_or(argb(&background, 0xffffffff) & 0xffffff, |c| c.rgb);
+        input("designer-corner-fill").set_value(&format!("#{fill:06x}"));
     }
 
     fn draw(&self) {
@@ -349,8 +440,39 @@ impl Editor {
             &format!("min(100%, {}rem)", 28.0 * width / height),
         );
         element("designer-size").set_text_content(Some(&format!("{width} × {height} mm")));
-        let [first, last, position, personnel] = SAMPLE_INPUTS.map(|id| input(id).value());
-        let full = format!("{} {}", first.trim(), last.trim());
+        let [sample_first, sample_last, sample_position, sample_personnel] =
+            SAMPLE_INPUTS.map(|id| input(id).value());
+        let (live, person) = crate::designer_live::current();
+        let (first, last, position, personnel, full, portrait) = if live {
+            person
+                .as_ref()
+                .map_or(("", "", "", "", String::new(), None), |person| {
+                    (
+                        person.user.first.as_str(),
+                        person.user.last.as_str(),
+                        person.position.as_str(),
+                        person.personnel.as_str(),
+                        if person.user.first.is_empty()
+                            && person.user.middle.is_empty()
+                            && person.user.last.is_empty()
+                        {
+                            String::new()
+                        } else {
+                            person.user.name()
+                        },
+                        person.portrait.as_ref(),
+                    )
+                })
+        } else {
+            (
+                sample_first.as_str(),
+                sample_last.as_str(),
+                sample_position.as_str(),
+                sample_personnel.as_str(),
+                format!("{} {}", sample_first.trim(), sample_last.trim()),
+                self.portrait.as_ref(),
+            )
+        };
         for i in 0..self.template.len() {
             let layer = self.template.layer(i).unwrap();
             let kind = layer.kind();
@@ -381,17 +503,17 @@ impl Editor {
             if kind.is_text() {
                 let text = layer.get("Text");
                 let preview = match (kind, layer.live_key()) {
-                    (Kind::LiveText, "first") => first.as_str(),
-                    (Kind::LiveText, "last") => last.as_str(),
+                    (Kind::LiveText, "first") => first,
+                    (Kind::LiveText, "last") => last,
                     (Kind::LiveText, "full") => full.trim(),
-                    (Kind::LiveText, "position") => position.as_str(),
-                    (Kind::LiveText, "personnel") => personnel.as_str(),
+                    (Kind::LiveText, "position") => position,
+                    (Kind::LiveText, "personnel") => personnel,
                     _ => text.as_str(),
                 };
                 render_text(&node, &layer, preview, width);
             } else {
                 let url = if kind == Kind::Photo {
-                    self.portrait.as_ref().map(|image| image.url.as_str())
+                    portrait.map(|image| image.url.as_str())
                 } else {
                     self.template.image_url(&layer)
                 };
@@ -431,6 +553,17 @@ impl Editor {
                 }
             }
             art.append_child(&node).unwrap();
+            if let Ok(Some(url)) = self.template.corner_image(&layer) {
+                let mask = html("img");
+                mask.set_class_name("designer-corner-image");
+                mask.set_attribute("data-corners-for", &i.to_string())
+                    .unwrap();
+                place(&mask, bounds, dimensions);
+                let image: HtmlImageElement = mask.unchecked_into();
+                image.set_alt("");
+                image.set_src(&url);
+                art.append_child(&image).unwrap();
+            }
         }
         let layer = self.layer();
         let outline = element("designer-selection");
@@ -456,8 +589,45 @@ impl Editor {
             "photo" => Kind::Photo,
             _ => Kind::Text,
         };
+        let before = self.snapshot();
         self.selected = self.template.add(kind);
-        self.changed();
+        self.changed(before);
+    }
+
+    fn update_corners(&mut self) {
+        let layer = self.layer();
+        if !layer.supports_corners() {
+            return;
+        }
+        let previous = self.template.corners(&layer);
+        let settings =
+            if let Some(style) = CornerStyle::parse(&select("designer-corner-style").value()) {
+                let field = input("designer-corner-size");
+                let size = field.value_as_number();
+                if !field.check_validity() || !size.is_finite() {
+                    self.render_inspector();
+                    notice("Enter a corner size between 0.01 and 500 mm.", true);
+                    return;
+                }
+                let value = input("designer-corner-fill").value();
+                let Ok(rgb) = u32::from_str_radix(value.trim_start_matches('#'), 16) else {
+                    return;
+                };
+                Some(Corners { style, size, rgb })
+            } else {
+                None
+            };
+        if settings != previous {
+            let before = self.snapshot();
+            self.template.set_corners(&layer, settings);
+            if let Err(error) = self.template.corner_image(&layer) {
+                self.template.set_corners(&layer, previous);
+                self.render_inspector();
+                notice(&error, true);
+                return;
+            }
+            self.changed(before);
+        }
     }
 
     fn export(&mut self) -> Result<(), String> {
@@ -477,7 +647,7 @@ impl Editor {
             &format!("{name}.xml"),
             "application/xml;charset=utf-16",
         )?;
-        self.dirty = false;
+        self.history.saved = self.history.revision;
         Ok(())
     }
 
@@ -493,15 +663,7 @@ impl Editor {
         };
         let resize = target.class_name() == "designer-handle";
         if !resize {
-            let Some(index) = target
-                .closest("[data-layer]")
-                .ok()
-                .flatten()
-                .and_then(|node| node.get_attribute("data-layer"))
-                .and_then(|value| value.parse::<u32>().ok())
-            else {
-                return;
-            };
+            let Some(index) = layer_at(event) else { return };
             if index != self.selected {
                 self.selected = index;
                 self.render();
@@ -561,6 +723,15 @@ impl Editor {
                 self.template.dimensions(),
             );
         }
+        if let Ok(Some(mask)) =
+            card.query_selector(&format!("[data-corners-for=\"{}\"]", self.selected))
+        {
+            place(
+                &mask.unchecked_into(),
+                drag.pending,
+                self.template.dimensions(),
+            );
+        }
     }
 
     fn finish_drag(&mut self, event: &PointerEvent, commit: bool) {
@@ -573,13 +744,14 @@ impl Editor {
         }
         let drag = self.drag.take().unwrap();
         if commit && drag.pending != drag.original {
+            let before = self.snapshot();
             let layer = self.layer();
             for (i, property) in BOUNDS.into_iter().enumerate() {
                 if drag.original[i] != drag.pending[i] {
                     layer.set(property, &format!("{:.2}", drag.pending[i]));
                 }
             }
-            self.changed();
+            self.changed(before);
         } else {
             self.draw();
         }
@@ -627,8 +799,9 @@ async fn load_file(file: File, action: FileAction) {
             (_, Err(error)) => notice(&error, true),
             (FileAction::Image, Ok(data)) => {
                 let layer = editor.layer();
+                let before = editor.snapshot();
                 match editor.template.set_image(&layer, data, stem(&file.name())) {
-                    Ok(()) => editor.changed(),
+                    Ok(()) => editor.changed(before),
                     Err(error) => notice(&error, true),
                 }
             }
@@ -695,6 +868,14 @@ pub fn setup() {
         })
     });
     on_click("designer-add", || edit(Editor::add));
+    on_click("designer-undo", || edit(|editor| editor.step_history(true)));
+    on_click("designer-redo", || {
+        edit(|editor| editor.step_history(false))
+    });
+    on_click("designer-edit-properties", || {
+        let _ = element("designer-context").hide_popover();
+        let _ = element("designer-properties").focus();
+    });
     on_change("designer-layers", || {
         edit(|editor| {
             if let Ok(index) = select("designer-layers").value().parse::<u32>()
@@ -717,9 +898,10 @@ pub fn setup() {
                     index.saturating_sub(1)
                 };
                 if index > 0 && target > 0 && target < editor.template.len() {
+                    let before = editor.snapshot();
                     editor.template.move_layer(index, target);
                     editor.selected = target;
-                    editor.changed();
+                    editor.changed(before);
                 }
             })
         });
@@ -727,17 +909,19 @@ pub fn setup() {
     on_click("designer-delete", || {
         edit(|editor| {
             if editor.selected != 0 {
+                let before = editor.snapshot();
                 editor.template.delete(editor.selected);
                 editor.selected = editor.selected.min(editor.template.len() - 1);
-                editor.changed();
+                editor.changed(before);
             }
         })
     });
     on_click("designer-clear-image", || {
         edit(|editor| {
             let layer = editor.layer();
+            let before = editor.snapshot();
             editor.template.clear_image(&layer);
-            editor.changed();
+            editor.changed(before);
         })
     });
     on_click("designer-clear-photo", || {
@@ -761,6 +945,7 @@ pub fn setup() {
                     return;
                 }
                 if value != layer.get(property) {
+                    let before = editor.snapshot();
                     layer.set(property, &value);
                     if layer.kind() == Kind::Card
                         && let Some(offset) = match property {
@@ -771,7 +956,7 @@ pub fn setup() {
                     {
                         layer.set(offset, &(-field.value_as_number() / 2.0).to_string());
                     }
-                    editor.changed();
+                    editor.changed(before);
                 }
             })
         });
@@ -779,10 +964,11 @@ pub fn setup() {
     for (id, property) in FLAGS {
         on_change(id, move || {
             edit(|editor| {
+                let before = editor.snapshot();
                 editor
                     .layer()
                     .set(property, if input(id).checked() { "True" } else { "False" });
-                editor.changed();
+                editor.changed(before);
             })
         });
     }
@@ -792,27 +978,37 @@ pub fn setup() {
     ] {
         on_change(id, move || {
             edit(|editor| {
+                let before = editor.snapshot();
                 editor.layer().set(property, &select(id).value());
-                editor.changed();
+                editor.changed(before);
             })
         });
     }
+    for id in [
+        "designer-corner-style",
+        "designer-corner-size",
+        "designer-corner-fill",
+    ] {
+        on_change(id, || edit(Editor::update_corners));
+    }
     on_change("designer-field", || {
         edit(|editor| {
+            let before = editor.snapshot();
             editor
                 .layer()
                 .set_live_key(&select("designer-field").value());
-            editor.changed();
+            editor.changed(before);
         })
     });
     on_change("designer-color", || {
         edit(|editor| {
             let value = input("designer-color").value();
             if let Ok(rgb) = u32::from_str_radix(value.trim_start_matches('#'), 16) {
+                let before = editor.snapshot();
                 editor
                     .layer()
                     .set("ForeColour", &((0xff000000 | rgb) as i32).to_string());
-                editor.changed();
+                editor.changed(before);
             }
         })
     });
@@ -843,4 +1039,68 @@ pub fn setup() {
             .unwrap();
         callback.forget();
     }
+
+    let context = Closure::<dyn FnMut(MouseEvent)>::new(move |event: MouseEvent| {
+        edit(|editor| {
+            let Some(index) = layer_at(&event) else {
+                return;
+            };
+            if editor.busy || editor.drag.is_some() {
+                return;
+            }
+            event.prevent_default();
+            editor.selected = index;
+            editor.render();
+            let menu = element("designer-context");
+            if menu.show_popover().is_ok() {
+                let root = menu.owner_document().unwrap().document_element().unwrap();
+                let x = event.client_x().clamp(
+                    0.0,
+                    f64::from((root.client_width() - menu.offset_width() - 4).max(0)),
+                );
+                let y = event.client_y().clamp(
+                    0.0,
+                    f64::from((root.client_height() - menu.offset_height() - 4).max(0)),
+                );
+                style(&menu, "left", &format!("{x}px"));
+                style(&menu, "top", &format!("{y}px"));
+            }
+        });
+    });
+    element("designer-card")
+        .add_event_listener_with_callback("contextmenu", context.as_ref().unchecked_ref())
+        .unwrap();
+    context.forget();
+
+    let keyboard = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+        if element("designer-tool").hidden()
+            || event.default_prevented()
+            || event.alt_key()
+            || (!event.ctrl_key() && !event.meta_key())
+            || event
+                .target()
+                .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
+                .is_some_and(|target| {
+                    target
+                        .closest("input, textarea, [contenteditable]")
+                        .ok()
+                        .flatten()
+                        .is_some()
+                })
+        {
+            return;
+        }
+        let undo = match event.key().to_ascii_lowercase().as_str() {
+            "z" => !event.shift_key(),
+            "y" if !event.shift_key() => false,
+            _ => return,
+        };
+        event.prevent_default();
+        edit(|editor| editor.step_history(undo));
+    });
+    web_sys::window()
+        .unwrap()
+        .add_event_listener_with_callback("keydown", keyboard.as_ref().unchecked_ref())
+        .unwrap();
+    keyboard.forget();
 }
