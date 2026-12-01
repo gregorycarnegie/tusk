@@ -408,7 +408,7 @@ class Browser:
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     """Serves the site without a log line per request."""
 
-    def log_message(self, *args):
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
 
@@ -1105,8 +1105,10 @@ def managing_people(b: Browser):
     b.click('manage-promote')
     b.wait_starts('manage-notice', 'Year change done: 3 changes.')
     assert b.js('return asked') == [
-        'Make these 3 changes in Net2?\n• Year 8 becomes Leavers 2027\n• Year 7 becomes Year 8\n'
-        '• a new, empty Year 7\nEveryone in each department moves with it.'
+        (
+            'Make these 3 changes in Net2?\n• Year 8 becomes Leavers 2027\n• Year 7 becomes Year 8\n'
+            '• a new, empty Year 7\nEveryone in each department moves with it.'
+        ),
     ]
     assert b.js('return net2.departments') == [
         {'id': 3, 'name': 'Year 8'}, {'id': 4, 'name': 'Tusk test'}, {'id': 10, 'name': 'Leavers 2027'},
@@ -1397,7 +1399,9 @@ def designing_a_net2_card(b: Browser):
     raw = b.download_path('badge.xml').read_bytes()
     assert raw.startswith(b'\xff\xfe')
     root = ET.fromstring(raw)
-    properties = [{p.attrib['name']: p.attrib['value'] for p in layer} for layer in root.find('DisplayItems')]
+    display_items = root.find('DisplayItems')
+    assert display_items is not None, 'Exported badge is missing DisplayItems'
+    properties = [{p.attrib['name']: p.attrib['value'] for p in layer} for layer in display_items]
     assert properties[1]['VendorExtension'] == 'keep'
     assert properties[2]['LiveFormat'] == '300014'
     assert properties[2]['FontSize'] == '22'
@@ -1408,6 +1412,7 @@ def designing_a_net2_card(b: Browser):
     assert float(properties[3]['LocationX']) > 5 and float(properties[3]['Width']) == 60
     assert abs(float(properties[3]['Height']) - 12) < .001
     asset = root.find('./Images/Image')
+    assert asset is not None, 'Exported badge is missing its image'
     assert asset.attrib['Id'] == properties[4]['ImageId'] and asset.text == png
     assert 'Sample only' not in raw.decode('utf-16')
     b.click('designer-new')
@@ -1433,9 +1438,11 @@ def round_trip_net2_templates(b: Browser, directory: Path):
     for file in files:
         raw = file.read_bytes()
         original = ET.fromstring(raw.decode('utf-16' if raw.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'))
+        display_items = original.find('DisplayItems')
+        assert display_items is not None, f'{file.name} is missing DisplayItems'
         b.cdp('DOM.setFileInputFiles', {'nodeId': picker, 'files': [str(file.resolve())]})
         b.wait(f"$('designer-name').value === {json.dumps(file.stem)}")
-        b.wait(f"$('designer-layers').children.length === {len(original.find('DisplayItems'))}")
+        b.wait(f"$('designer-layers').children.length === {len(display_items)}")
         assets = {image.attrib['Id'] for image in original.findall('./Images/Image')}
         image_count = sum(p.attrib['value'] in assets for p in original.findall(
             "./DisplayItems/DisplayItem/Property[@name='ImageId']"))
@@ -1562,9 +1569,13 @@ def exporting_stock_net2_toolbox_items(b: Browser):
         assert (p['LiveField'], p.get('LiveFormat'), p['LabelId']) == (binding, format_id, label_id)
     for layer, shape in zip(layers[-3:-1], ('Ellipse', 'Rectangle')):
         assert layer.attrib['ItemType'].endswith('.ImageItem')
-        assert layer.find("./Property[@name='ShapeType']").attrib['value'] == shape
+        shape_type = layer.find("./Property[@name='ShapeType']")
+        assert shape_type is not None, f'Exported {shape} is missing ShapeType'
+        assert shape_type.attrib['value'] == shape
     assert layers[-1].attrib['ItemType'].endswith('.BlankItem')
-    assert layers[-1].find("./Property[@name='LabelId']").attrib['value'] == '300102'
+    label = layers[-1].find("./Property[@name='LabelId']")
+    assert label is not None, 'Exported blank area is missing LabelId'
+    assert label.attrib['value'] == '300102'
 
     encoded = json.dumps(base64.b64encode(raw).decode())
     b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "toolbox-reopened.xml"]]')
