@@ -177,7 +177,11 @@ impl Layer {
                 .create_element("Property")
                 .unwrap();
             node.set_attribute("name", name).unwrap();
-            self.0.append_child(&node).unwrap();
+            // Net2 applies properties in order and skips them once the item is locked.
+            let lock = self.property("Locked");
+            self.0
+                .insert_before(&node, lock.as_ref().map(|node| node.as_ref()))
+                .unwrap();
             node
         });
         node.set_attribute("value", value).unwrap();

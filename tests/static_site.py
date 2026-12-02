@@ -1540,6 +1540,7 @@ def designing_net2_photo_corners(b: Browser):
     assert len(overlays) == len(assets) == 4
     for overlay, bounds, corner in zip(overlays, patches, ('TL', 'TR', 'BL', 'BR')):
         assert overlay.get('ItemType').endswith('.ImageItem')
+        assert overlay[-1].get('name') == 'Locked'
         props = {p.attrib['name']: p.attrib['value'] for p in overlay}
         assert tuple(float(props[key]) for key in axes) == bounds
         assert props['ImageFill'] == 'Stretch' and props['Locked'] == 'True'
@@ -1574,6 +1575,8 @@ def designing_net2_photo_corners(b: Browser):
     assets[image_id].set('Name', 'Tusk corners chamfered 3.25 #40516a')
     assets[image_id].text = preview
     legacy['Text'].set('value', assets[image_id].get('Name'))
+    overlays[0].remove(legacy['Locked'])
+    overlays[0].insert(0, legacy['Locked'])
     for key in axes:
         legacy[key].set('value', photo_props[key])
     encoded = json.dumps(base64.b64encode(ET.tostring(xml, encoding='utf-16')).decode())
@@ -1582,7 +1585,9 @@ def designing_net2_photo_corners(b: Browser):
     assert b.js("return $('designer-layers').children.length") == 2
     b.click('designer-export')
     upgraded = ET.parse(b.download_path('legacy-corners.xml'))
-    assert len(upgraded.findall('./DisplayItems/DisplayItem')) == 6
+    upgraded_items = upgraded.findall('./DisplayItems/DisplayItem')
+    assert len(upgraded_items) == 6
+    assert all(overlay[-1].get('name') == 'Locked' for overlay in upgraded_items[2:])
 
 
 def exporting_stock_net2_toolbox_items(b: Browser):
