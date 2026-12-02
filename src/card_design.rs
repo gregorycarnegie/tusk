@@ -4,12 +4,11 @@ use std::{cell::RefCell, collections::HashMap, fmt::Write, rc::Rc};
 
 use js_sys::{Array, Uint8Array};
 use wasm_bindgen::JsCast;
-use web_sys::{
-    Blob, BlobPropertyBag, Document, DomParser, Element, SupportedType, Url, XmlSerializer,
-};
+use web_sys::{Blob, BlobPropertyBag, Document, Element, Url};
 
 use crate::card_corners::{Corners, PATCH_NAMES};
 use crate::card_fields::{self, CardField};
+use crate::card_xml;
 
 pub const MAX_XML_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
@@ -32,40 +31,6 @@ const BLANK: &str = r#"<CardDocument UnitType="mm"><Images/><DisplayItems>
 fn children(element: &Element) -> impl Iterator<Item = Element> + use<> {
     let list = element.children();
     (0..list.length()).filter_map(move |i| list.item(i))
-}
-
-fn decode(bytes: &[u8]) -> Result<String, String> {
-    let invalid = || "Use an XML file encoded as UTF-8 or UTF-16.".to_owned();
-    let (bytes, little_endian) = match bytes {
-        [0xff, 0xfe, rest @ ..] => (rest, true),
-        [0xfe, 0xff, rest @ ..] => (rest, false),
-        [b'<', 0, ..] => (bytes, true),
-        [0, b'<', ..] => (bytes, false),
-        _ => {
-            return String::from_utf8(
-                bytes
-                    .strip_prefix(&[0xef, 0xbb, 0xbf])
-                    .unwrap_or(bytes)
-                    .into(),
-            )
-            .map_err(|_| invalid());
-        }
-    };
-    let (pairs, remainder) = bytes.as_chunks::<2>();
-    if !remainder.is_empty() {
-        return Err(invalid());
-    }
-    let units: Vec<_> = pairs
-        .iter()
-        .map(|pair| {
-            if little_endian {
-                u16::from_le_bytes(*pair)
-            } else {
-                u16::from_be_bytes(*pair)
-            }
-        })
-        .collect();
-    String::from_utf16(&units).map_err(|_| invalid())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -345,37 +310,15 @@ struct CornerMask {
 
 impl Template {
     pub fn blank() -> Self {
-        Self::parse(BLANK).expect("built-in blank card")
+        Self::open(BLANK.as_bytes()).expect("built-in blank card")
     }
 
     pub fn open(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() > MAX_XML_BYTES {
             return Err("Use an XML file no larger than 32 MB.".into());
         }
-        Self::parse(&decode(bytes)?)
-    }
-
-    fn parse(xml: &str) -> Result<Self, String> {
-        if xml.contains("<!DOCTYPE") {
-            return Err("Net2 templates must not contain a document type declaration.".into());
-        }
-        // DOMParser takes decoded text, but the declaration may still name
-        // the original encoding. Parse without it, including mismatched exports.
-        let xml = xml.trim_start();
-        let xml = if xml.starts_with("<?xml ") {
-            xml.split_once("?>")
-                .ok_or("The XML declaration is incomplete.")?
-                .1
-        } else {
-            xml
-        };
-        let doc = DomParser::new()
-            .and_then(|parser| parser.parse_from_string(xml, SupportedType::ApplicationXml))
-            .map_err(|_| "Could not read the XML template.")?;
+        let doc = card_xml::parse(bytes)?;
         let root = doc.document_element().ok_or("The XML template is empty.")?;
-        if doc.get_elements_by_tag_name("parsererror").length() != 0 {
-            return Err("The template contains malformed XML.".into());
-        }
         if root.tag_name() != "CardDocument"
             || root.get_attribute("UnitType").as_deref() != Some("mm")
         {
@@ -862,15 +805,7 @@ impl Template {
     }
 
     pub fn export(&self) -> Result<Vec<u8>, String> {
-        let root = self.export_root()?;
-        let body = XmlSerializer::new()
-            .and_then(|serializer| serializer.serialize_to_string(&root))
-            .map_err(|_| "Could not write the Net2 XML.")?;
-        let bytes: Vec<_> = std::iter::once(0xfeffu16)
-            .chain("<?xml version=\"1.0\" encoding=\"utf-16\"?>\r\n".encode_utf16())
-            .chain(body.encode_utf16())
-            .flat_map(u16::to_le_bytes)
-            .collect();
+        let bytes = card_xml::write(&self.export_root()?)?;
         if bytes.len() > MAX_XML_BYTES {
             return Err("The exported XML would exceed 32 MB. Use smaller images.".into());
         }

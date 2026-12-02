@@ -1270,7 +1270,7 @@ def designing_a_net2_card(b: Browser):
     b.shown('designer-tool')
     b.wait_text('designer-size', '85.6 × 53.98 mm')
     b.upload('designer-file', 'badge.xml', '''<?xml version="1.0" encoding="utf-16"?>
-        <CardDocument UnitType="mm"><Images/><DisplayItems>
+        <CardDocument UnitType="mm" xmlns:vendor="urn:net2:vendor"><Images/><DisplayItems>
             <DisplayItem ItemType="Paxton.Net2.CardDesigner.CardItem">
                 <Property name="LocationX" value="-42.8"/><Property name="LocationY" value="-26.99"/>
                 <Property name="Width" value="85.6"/><Property name="Height" value="53.98"/>
@@ -1285,7 +1285,13 @@ def designing_a_net2_card(b: Browser):
                 <Property name="FontSize" value="13.5"/>
                 <Property name="BackColour" value="-2146290602"/>
             </DisplayItem>
-        </DisplayItems></CardDocument>''')
+        </DisplayItems>
+        <vendor:Extension vendor:Value="Keep&#x9;this&#xD;&#xA;&quot;&amp;">
+            <!--literal <!DOCTYPE text-->
+            <?vendor keep?>
+            <Payload xmlns="urn:net2:payload"><text xmlns=""><![CDATA[A < B & C]]></text></Payload>
+            <vendor:Detail xmlns:vendor="urn:net2:detail">Line&#xD;break</vendor:Detail>
+        </vendor:Extension></CardDocument>''')
     b.wait_contains('designer-notice', 'limited preview')
     b.js("""const layer = document.querySelector('#designer-art [data-layer="2"]');
         layer.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, button: 2, clientX: 260, clientY: 310}));
@@ -1396,6 +1402,8 @@ def designing_a_net2_card(b: Browser):
     assert title in b.text('designer-art')
     b.upload('designer-file', 'bad.xml', '<?xml version="1.0"?><CardDocument>')
     b.wait_contains('designer-notice', 'malformed XML')
+    b.upload('designer-file', 'dtd.xml', '<!DOCTYPE CardDocument><CardDocument/>')
+    b.wait_contains('designer-notice', 'must not contain a document type declaration')
     b.js("$('designer-export').scrollIntoView({block: 'center'})")
     link = b.command('element', {'using': 'css selector', 'value': '#designer-export'})
     b.command(f'element/{next(iter(link.values()))}/click', {})
@@ -1437,7 +1445,15 @@ def designing_a_net2_card(b: Browser):
     b.wait_text('designer-notice', 'Could not finish saving the XML file. Blocked by browser security. (AbortError)')
     assert b.js("return !$('designer-toolbar').disabled")
     b.js('window.showSaveFilePicker = realSavePicker')
-    root = ET.fromstring(raw)
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True))
+    root = ET.fromstring(raw, parser)
+    extension = root.find('{urn:net2:vendor}Extension')
+    assert extension.attrib['{urn:net2:vendor}Value'] == 'Keep\tthis\r\n"&'
+    assert extension[0].tag is ET.Comment and extension[0].text == 'literal <!DOCTYPE text'
+    assert extension[1].tag is ET.ProcessingInstruction and extension[1].text == 'vendor keep'
+    assert extension.find('{urn:net2:payload}Payload/text').text == 'A < B & C'
+    assert extension.find('{urn:net2:detail}Detail').text == 'Line\rbreak'
+    assert '<![CDATA[A < B & C]]>' in raw.decode('utf-16')
     display_items = root.find('DisplayItems')
     assert display_items is not None, 'Exported badge is missing DisplayItems'
     properties = [{p.attrib['name']: p.attrib['value'] for p in layer} for layer in display_items]
@@ -1457,7 +1473,8 @@ def designing_a_net2_card(b: Browser):
     b.click('designer-new')
     b.wait("$('designer-layers').children.length === 1")
 
-    encoded = json.dumps(base64.b64encode(raw).decode())
+    big_endian = b'\xfe\xff' + raw.decode('utf-16').encode('utf-16-be')
+    encoded = json.dumps(base64.b64encode(big_endian).decode())
     b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "reopened.xml"]]')
     b.wait_contains('designer-art', title)
     assert background(2) == 'rgba(40, 60, 80, 0)' and background(3) == 'rgb(229, 192, 139)'

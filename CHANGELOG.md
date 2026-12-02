@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Alt-drag to copy, align to the card, zoom, and restack or lock layers from
   the Layers panel. Shortcuts follow Photoshop: V, T, Ctrl+J, Ctrl+[ and ].
 
+### Fixed
+
+- Card Designer accepts Net2 templates with document type declaration syntax
+  inside comments or CDATA while still rejecting actual declarations.
+
 ## [0.6.1] - 2026-11-27
 
 ### Fixed

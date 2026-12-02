@@ -16,6 +16,8 @@ mod card_corners;
 #[cfg(target_arch = "wasm32")]
 mod card_design;
 #[cfg(target_arch = "wasm32")]
+mod card_xml;
+#[cfg(target_arch = "wasm32")]
 mod client;
 #[cfg(target_arch = "wasm32")]
 mod designer_client;

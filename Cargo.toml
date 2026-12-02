@@ -37,17 +37,20 @@ wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
 js-sys = "0.3.107"
 sha1_smol = "1.0.1"
+xml = "1.4.0"
 # Package Net2 XML downloads in the browser.
 zip = { version = "9.9.0", default-features = false }
 web-sys = { version = "0.3.107", features = [
+    "Attr",
+    "CdataSection",
     "Clipboard",
+    "Comment",
     "console",
     "CssStyleDeclaration",
     "DataTransfer",
     "Crypto",
     "Document",
     "DomException",
-    "DomParser",
     "DomRect",
     "DragEvent",
     "Element",
@@ -59,6 +62,9 @@ web-sys = { version = "0.3.107", features = [
     "HtmlSelectElement",
     "HtmlAnchorElement",
     "HtmlFieldSetElement",
+    "NamedNodeMap",
+    "ProcessingInstruction",
+    "Text",
     "File",
     "FileList",
     "FileSystemFileHandle",
@@ -95,8 +101,6 @@ web-sys = { version = "0.3.107", features = [
     "Request",
     "RequestInit",
     "Response",
-    "SupportedType",
-    "XmlSerializer",
 ] }
 
 # Host tests: `cargo test`. proptest does not build for wasm32.
