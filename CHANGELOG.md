@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   round-tripped in Chrome. Importing into Net2 and printing still need a
   real-system check.
 - Round or chamfer photo and image corners in **Card Designer**. Net2 XML
-  exports draw the corners with a standard transparent PNG image layer.
+  exports use transparent GIF masks with image IDs that survive Net2 import.
 - Undo and redo design edits, and open layer properties from the preview
   context menu. The optional live preview reads names, custom fields and
   portraits through the existing Net2 sign-in.

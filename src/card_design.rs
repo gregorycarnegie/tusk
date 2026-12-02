@@ -294,8 +294,10 @@ impl PreviewImage {
             "image/png"
         } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
             "image/jpeg"
+        } else if bytes.starts_with(b"GIF89a") || bytes.starts_with(b"GIF87a") {
+            "image/gif"
         } else {
-            return Err("Use a PNG or JPEG image.".into());
+            return Err("Use a PNG, JPEG or GIF image.".into());
         };
         let size =
             imagesize::blob_size(&bytes).map_err(|_| "Could not read the image dimensions.")?;
@@ -503,10 +505,7 @@ impl Template {
         if let Some(mask) = cache.as_ref().filter(|mask| mask.size == size) {
             return Ok(Some(mask.url.clone()));
         }
-        let url: Rc<str> = entry
-            .settings
-            .image(width, height, [0.0, 0.0, width, height])?
-            .into();
+        let url: Rc<str> = entry.settings.image(width, height)?.into();
         *cache = Some(CornerMask {
             size,
             url: url.clone(),
@@ -533,10 +532,10 @@ impl Template {
                 continue;
             }
             let [left, top, width, height] = bounds;
-            // Older Tusk templates stored one full-size overlay on the photo.
+            // Older Tusk templates also stored corners as a single full-size overlay.
             let ids = if let Some(id) = self.corner_overlay_id(overlay, name, bounds) {
                 Some(vec![id])
-            } else if layer.kind() == Kind::Photo {
+            } else {
                 following.get(..PATCH_NAMES.len()).and_then(|overlays| {
                     overlays
                         .iter()
@@ -548,8 +547,6 @@ impl Template {
                         })
                         .collect()
                 })
-            } else {
-                None
             };
             let Some(ids) = ids else {
                 continue;
@@ -590,7 +587,10 @@ impl Template {
                     && node.get_attribute("Name").as_deref() == Some(name)
             })?
             .text_content()
-            .filter(|png| png.starts_with("iVBORw0KGgo") && Uint8Array::from_base64(png).is_ok())?;
+            .filter(|data| {
+                (data.starts_with("iVBORw0KGgo") || data.starts_with("R0lGODlh"))
+                    && Uint8Array::from_base64(data).is_ok()
+            })?;
         Some(id)
     }
 
@@ -745,7 +745,14 @@ impl Template {
 
     pub fn set_image(&mut self, layer: &Layer, data: Uint8Array, name: &str) -> Result<(), String> {
         let image = PreviewImage::new(&data)?;
-        let id = Self::embed_image(&self.images, &String::from(data.to_base64()), name)?;
+        let mut random = [0; 19];
+        web_sys::window()
+            .unwrap()
+            .crypto()
+            .and_then(|crypto| crypto.get_random_values_with_u8_array(&mut random))
+            .map_err(|_| "Could not create an image ID.")?;
+        let id = Self::format_image_id(&random);
+        Self::embed_image(&self.images, &String::from(data.to_base64()), name, &id)?;
         self.previews.insert(id.clone(), Rc::new(image));
         let old = layer.get("ImageId");
         layer.set("ImageId", &id);
@@ -754,30 +761,38 @@ impl Template {
         Ok(())
     }
 
-    fn embed_image(images: &Element, data: &str, name: &str) -> Result<String, String> {
-        let mut random = [0; 19];
-        web_sys::window()
-            .unwrap()
-            .crypto()
-            .and_then(|crypto| crypto.get_random_values_with_u8_array(&mut random))
-            .map_err(|_| "Could not create an image ID.")?;
+    fn format_image_id(bytes: &[u8]) -> String {
         let mut id = String::new();
-        for (index, byte) in random.iter().enumerate() {
+        for (index, byte) in bytes.iter().enumerate() {
             if matches!(index, 4 | 8 | 12 | 16) {
                 id.push('-');
             }
             write!(&mut id, "{byte:02X}").unwrap();
+        }
+        id
+    }
+
+    fn embed_image(images: &Element, data: &str, name: &str, id: &str) -> Result<(), String> {
+        if let Some(image) = children(images).find(|node| {
+            node.tag_name() == "Image" && node.get_attribute("Id").as_deref() == Some(id)
+        }) {
+            if image.get_attribute("Name").as_deref() == Some(name)
+                && image.text_content().as_deref() == Some(data)
+            {
+                return Ok(());
+            }
+            return Err("Two embedded images have the same Net2 image ID.".into());
         }
         let element = images
             .owner_document()
             .unwrap()
             .create_element("Image")
             .unwrap();
-        element.set_attribute("Id", &id).unwrap();
+        element.set_attribute("Id", id).unwrap();
         element.set_attribute("Name", name).unwrap();
         element.set_text_content(Some(data));
         images.append_child(&element).unwrap();
-        Ok(id)
+        Ok(())
     }
 
     fn export_root(&self) -> Result<Element, String> {
@@ -785,17 +800,7 @@ impl Template {
         if self.corners.is_empty() {
             return Ok(root);
         }
-        let overlays: usize = self
-            .corners
-            .iter()
-            .map(|entry| {
-                if Layer(entry.layer.clone()).kind() == Kind::Photo {
-                    PATCH_NAMES.len()
-                } else {
-                    1
-                }
-            })
-            .sum();
+        let overlays = self.corners.len() * PATCH_NAMES.len();
         if self.len() as usize + overlays > MAX_LAYERS as usize {
             return Err(
                 "This design would export more than 250 layers including corner images.".into(),
@@ -820,34 +825,25 @@ impl Template {
             let [left, top, width, height] = layer
                 .bounds()
                 .ok_or("The corner image needs valid dimensions.")?;
-            // Keep the live photo's centre clear of any Net2 image layer.
-            let patches = settings.patches(width, height);
-            let photo = layer.kind() == Kind::Photo;
-            let regions: &[_] = if photo {
-                &patches
-            } else {
-                &[[0.0, 0.0, width, height]]
-            };
             let name = settings.name();
             let after = items.children().item(index + 1);
-            for (corner, &[x, y, w, h]) in PATCH_NAMES.into_iter().zip(regions) {
-                let (name, url) = if photo {
-                    (
-                        format!("{name} {corner}"),
-                        settings.image(width, height, [x, y, w, h])?,
-                    )
-                } else {
-                    (
-                        name.clone(),
-                        self.corner_image(&layer)?
-                            .ok_or("Could not draw the corner image.")?
-                            .to_string(),
-                    )
-                };
-                let png = url
-                    .strip_prefix("data:image/png;base64,")
-                    .ok_or("Could not encode the corner image.")?;
-                let id = Self::embed_image(&images, png, &name)?;
+            for (index, (corner, [x, y, w, h])) in PATCH_NAMES
+                .into_iter()
+                .zip(settings.patches(width, height))
+                .enumerate()
+            {
+                let name = format!("{name} {corner}");
+                let gif = settings.gif(index);
+                // Net2 discards the XML image ID and hashes the re-saved image and lowercase name.
+                let mut hash = sha1_smol::Sha1::from(&gif);
+                hash.update(name.to_ascii_lowercase().as_bytes());
+                let id = Self::format_image_id(&hash.digest().bytes()[..19]);
+                Self::embed_image(
+                    &images,
+                    &String::from(Uint8Array::from(gif.as_slice()).to_base64()),
+                    &name,
+                    &id,
+                )?;
                 let overlay = Layer::new(&self.doc, Kind::Image);
                 overlay.image_defaults("Stretch", "0");
                 for (property, value) in BOUNDS.into_iter().zip([left + x, top + y, w, h]) {

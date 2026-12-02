@@ -13,6 +13,7 @@ import base64
 import contextlib
 import csv
 import functools
+import hashlib
 import http.server
 import io
 import json
@@ -1544,7 +1545,13 @@ def designing_net2_photo_corners(b: Browser):
         props = {p.attrib['name']: p.attrib['value'] for p in overlay}
         assert tuple(float(props[key]) for key in axes) == bounds
         assert props['ImageFill'] == 'Stretch' and props['Locked'] == 'True'
-        assert props['Text'] == assets[props['ImageId']].get('Name') == f'Tusk corners chamfered 3.25 #40516a {corner}'
+        asset = assets[props['ImageId']]
+        name = asset.get('Name')
+        assert props['Text'] == name == f'Tusk corners chamfered 3.25 #40516a {corner}'
+        gif = base64.b64decode(asset.text)
+        assert gif.startswith(b'GIF89a') and gif[16:19] == bytes.fromhex('40516a')
+        fingerprint = hashlib.sha1(gif + name.lower().encode('ascii')).hexdigest().upper()
+        assert props['ImageId'].replace('-', '') == fingerprint[:38]
 
     encoded = json.dumps(base64.b64encode(raw).decode())
     b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "corners-reopened.xml"]]')

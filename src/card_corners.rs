@@ -1,5 +1,4 @@
-//! An opaque corner fill with a transparent centre for the designer preview
-//! and the overlay images in Net2 exports.
+//! Draw the designer's corner preview and supply the masks for Net2 export.
 use wasm_bindgen::JsCast;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
@@ -77,29 +76,55 @@ impl Corners {
         ]
     }
 
-    pub fn image(self, width: f64, height: f64, region: [f64; 4]) -> Result<String, String> {
+    pub fn gif(self, corner: usize) -> Vec<u8> {
+        // These 256px masks were saved by GDI+ and survive its GIF re-encode byte for byte.
+        let masks: [&[u8]; 4] = match self.style {
+            CornerStyle::Rounded => [
+                include_bytes!("net2_corners/rounded-tl.gif"),
+                include_bytes!("net2_corners/rounded-tr.gif"),
+                include_bytes!("net2_corners/rounded-bl.gif"),
+                include_bytes!("net2_corners/rounded-br.gif"),
+            ],
+            CornerStyle::Chamfered => [
+                include_bytes!("net2_corners/chamfered-tl.gif"),
+                include_bytes!("net2_corners/chamfered-tr.gif"),
+                include_bytes!("net2_corners/chamfered-bl.gif"),
+                include_bytes!("net2_corners/chamfered-br.gif"),
+            ],
+        };
+        let mut gif = masks[corner].to_vec();
+        // The first palette entry is transparent. Recolour the second entry only.
+        gif[16..19].copy_from_slice(&self.rgb.to_be_bytes()[1..]);
+        gif
+    }
+
+    pub fn image(self, width: f64, height: f64) -> Result<String, String> {
         let failure = || "Could not draw the corner image.".to_owned();
-        let [x, y, region_width, region_height] = region;
         let doc = web_sys::window().unwrap().document().unwrap();
         let canvas: HtmlCanvasElement = doc
             .create_element("canvas")
             .map_err(|_| failure())?
             .unchecked_into();
         let scale = (600.0_f64 / 25.4).min(2048.0 / width.max(height));
-        canvas.set_width((region_width * scale).round().max(1.0) as u32);
-        canvas.set_height((region_height * scale).round().max(1.0) as u32);
+        canvas.set_width((width * scale).round().max(1.0) as u32);
+        canvas.set_height((height * scale).round().max(1.0) as u32);
         let ctx: CanvasRenderingContext2d = canvas
             .get_context("2d")
             .ok()
             .flatten()
             .ok_or_else(failure)?
             .unchecked_into();
-        let sx = f64::from(canvas.width()) / region_width;
-        let sy = f64::from(canvas.height()) / region_height;
-        ctx.set_transform(sx, 0.0, 0.0, sy, -x * sx, -y * sy)
-            .map_err(|_| failure())?;
+        ctx.set_transform(
+            f64::from(canvas.width()) / width,
+            0.0,
+            0.0,
+            f64::from(canvas.height()) / height,
+            0.0,
+            0.0,
+        )
+        .map_err(|_| failure())?;
         ctx.set_fill_style_str(&format!("#{:06x}", self.rgb));
-        ctx.fill_rect(x, y, region_width, region_height);
+        ctx.fill_rect(0.0, 0.0, width, height);
         ctx.set_global_composite_operation("destination-out")
             .map_err(|_| failure())?;
         ctx.begin_path();
