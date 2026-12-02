@@ -37,6 +37,8 @@ wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
 js-sys = "0.3.107"
 sha1_smol = "1.0.1"
+# Package Net2 XML downloads in the browser.
+zip = { version = "9.9.0", default-features = false }
 web-sys = { version = "0.3.107", features = [
     "Clipboard",
     "console",

@@ -27,6 +27,7 @@ import threading
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1401,6 +1402,11 @@ def designing_a_net2_card(b: Browser):
     b.wait_starts('designer-notice', 'XML download requested.')
     raw = b.download_path('badge.xml').read_bytes()
     assert raw.startswith(b'\xff\xfe')
+    b.click('designer-export-zip')
+    b.wait_starts('designer-notice', 'ZIP download requested.')
+    with zipfile.ZipFile(b.download_path('badge.zip')) as archive:
+        assert archive.namelist() == ['badge.xml']
+        assert archive.read('badge.xml') == raw
     b.js("""for (const target of [window, $('designer-layers'), $('designer-inline')]) {
             target.dispatchEvent(new Event('keydown', {bubbles: true}));
             const event = new KeyboardEvent('keydown', {bubbles: true});
@@ -1540,7 +1546,7 @@ def designing_net2_photo_corners(b: Browser):
     assets = {image.get('Id'): image for image in xml.findall('./Images/Image')}
     assert len(overlays) == len(assets) == 4
     for overlay, bounds, corner in zip(overlays, patches, ('TL', 'TR', 'BL', 'BR')):
-        assert overlay.get('ItemType').endswith('.ImageItem')
+        assert overlay.attrib['ItemType'].endswith('.ImageItem')
         assert overlay[-1].get('name') == 'Locked'
         props = {p.attrib['name']: p.attrib['value'] for p in overlay}
         assert tuple(float(props[key]) for key in axes) == bounds
@@ -1548,6 +1554,7 @@ def designing_net2_photo_corners(b: Browser):
         asset = assets[props['ImageId']]
         name = asset.get('Name')
         assert props['Text'] == name == f'Tusk corners chamfered 3.25 #40516a {corner}'
+        assert asset.text is not None, f'Missing GIF data for {name}'
         gif = base64.b64decode(asset.text)
         assert gif.startswith(b'GIF89a') and gif[16:19] == bytes.fromhex('40516a')
         fingerprint = hashlib.sha1(gif + name.lower().encode('ascii')).hexdigest().upper()
@@ -1571,17 +1578,19 @@ def designing_net2_photo_corners(b: Browser):
 
     # Reopen an older Tusk export with a full-size overlay and upgrade it.
     items = xml.find('DisplayItems')
+    assert items is not None, 'Export is missing DisplayItems'
     images = xml.find('Images')
+    assert images is not None, 'Export is missing Images'
     for overlay in overlays[1:]:
         items.remove(overlay)
     legacy = {p.attrib['name']: p for p in overlays[0]}
-    image_id = legacy['ImageId'].get('value')
+    image_id = legacy['ImageId'].attrib['value']
     for asset in list(images):
         if asset.get('Id') != image_id:
             images.remove(asset)
     assets[image_id].set('Name', 'Tusk corners chamfered 3.25 #40516a')
     assets[image_id].text = preview
-    legacy['Text'].set('value', assets[image_id].get('Name'))
+    legacy['Text'].set('value', assets[image_id].attrib['Name'])
     overlays[0].remove(legacy['Locked'])
     overlays[0].insert(0, legacy['Locked'])
     for key in axes:

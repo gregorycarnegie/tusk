@@ -4,6 +4,7 @@
 use std::{
     cell::RefCell,
     collections::{BTreeSet, VecDeque},
+    io::{Cursor, Write},
 };
 
 use js_sys::{Function, Promise, Reflect, Uint8Array};
@@ -1496,12 +1497,14 @@ impl Editor {
         }
     }
 
-    fn export(&mut self) -> Result<(), String> {
-        save_file(
-            &self.template.export()?,
-            &xml_filename(),
-            "application/xml;charset=utf-16",
-        )?;
+    fn export(&mut self, as_zip: bool) -> Result<(), String> {
+        let bytes = self.template.export()?;
+        let name = xml_filename();
+        if as_zip {
+            download_zip(&bytes, &name)?;
+        } else {
+            save_file(&bytes, &name, "application/xml;charset=utf-16")?;
+        }
         self.history.saved = self.history.revision;
         Ok(())
     }
@@ -2068,6 +2071,21 @@ fn xml_filename() -> String {
     }
 }
 
+fn download_zip(xml: &[u8], name: &str) -> Result<(), String> {
+    // A template name must stay a single filename when extracted.
+    let name = name.replace(|c: char| c.is_control() || "/\\:*?\"<>|".contains(c), "_");
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let bytes = archive
+        .start_file(&name, options)
+        .and_then(|()| archive.write_all(xml).map_err(Into::into))
+        .and_then(|()| archive.finish())
+        .map_err(|error| format!("Could not create the ZIP file. {error}"))?
+        .into_inner();
+    save_file(&bytes, &format!("{}.zip", stem(&name)), "application/zip")
+}
+
 fn save_picker() -> Option<Function> {
     let window = web_sys::window()?;
     Reflect::get(&window, &"showSaveFilePicker".into())
@@ -2164,15 +2182,25 @@ pub fn setup() {
     on_click("designer-new", || {
         edit(|editor| editor.replace(Template::blank(), "Untitled card"));
     });
-    on_click("designer-export", || {
-        edit(|editor| match editor.export() {
-            Ok(()) => notice(
-                "XML download requested. Check your browser’s downloads.",
-                false,
-            ),
-            Err(error) => notice(&error, true),
+    for (button, as_zip, message) in [
+        (
+            "designer-export",
+            false,
+            "XML download requested. Check your browser’s downloads.",
+        ),
+        (
+            "designer-export-zip",
+            true,
+            "ZIP download requested. Extract the XML file before importing it into Net2.",
+        ),
+    ] {
+        on_click(button, move || {
+            edit(|editor| match editor.export(as_zip) {
+                Ok(()) => notice(message, false),
+                Err(error) => notice(&error, true),
+            });
         });
-    });
+    }
     if save_picker().is_some() {
         element("designer-save-as").set_hidden(false);
         on_click("designer-save-as", || {

@@ -1118,6 +1118,13 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                         "Download XML"
                     </button>
                     <button
+                        id="designer-export-zip"
+                        type="button"
+                        class="secondary small"
+                    >
+                        "Download ZIP"
+                    </button>
+                    <button
                         id="designer-save-as"
                         type="button"
                         class="secondary small"
