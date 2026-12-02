@@ -1400,22 +1400,35 @@ def designing_a_net2_card(b: Browser):
     b.wait_starts('designer-notice', 'XML download requested.')
     raw = b.download_path('badge.xml').read_bytes()
     assert raw.startswith(b'\xff\xfe')
+    b.js("""for (const target of [window, $('designer-layers'), $('designer-inline')]) {
+            target.dispatchEvent(new Event('keydown', {bubbles: true}));
+            const event = new KeyboardEvent('keydown', {bubbles: true});
+            Object.defineProperty(event, 'key', {value: undefined});
+            target.dispatchEvent(event);
+        }""")
+    assert b.js('return errors') == []
     b.js("""window.realSavePicker = window.showSaveFilePicker;
-        window.showSaveFilePicker = options => {
+        window.showSaveFilePicker = async options => {
             window.xmlSaveOptions = options;
-            return Promise.resolve({createWritable: async () => ({
-                write: async bytes => { window.xmlSavedBytes = Array.from(bytes); },
-                close: async () => { window.xmlFileClosed = true; },
-            })});
+            const folder = await navigator.storage.getDirectory();
+            window.xmlTestFile = await folder.getFileHandle('badge.xml', {create: true});
+            return xmlTestFile;
         };""")
     b.shown('designer-save-as')
     b.click('designer-save-as')
     b.wait_text('designer-notice', 'XML saved.')
-    assert bytes(b.js('return xmlSavedBytes')) == raw
-    assert b.js("return xmlFileClosed && xmlSaveOptions.suggestedName === 'badge.xml'")
+    assert bytes(b.js('return xmlTestFile.getFile().then(async file => Array.from(new Uint8Array(await file.arrayBuffer())))')) == raw
+    assert b.js("return xmlSaveOptions.suggestedName === 'badge.xml'")
     b.js("window.showSaveFilePicker = () => Promise.reject(new DOMException('', 'AbortError'))")
     b.click('designer-save-as')
     b.wait_text('designer-notice', 'Save cancelled.')
+    b.js("""window.showSaveFilePicker = async () => ({createWritable: async () => ({
+            write: async () => {},
+            close: () => Promise.reject(new DOMException('Blocked by browser security.', 'AbortError')),
+        })});""")
+    b.click('designer-save-as')
+    b.wait_text('designer-notice', 'Could not finish saving the XML file. Blocked by browser security. (AbortError)')
+    assert b.js("return !$('designer-toolbar').disabled")
     b.js('window.showSaveFilePicker = realSavePicker')
     root = ET.fromstring(raw)
     display_items = root.find('DisplayItems')

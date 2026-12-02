@@ -1520,8 +1520,14 @@ impl Editor {
             "excludeAcceptAllOption": true,
         });
         let options = js_sys::JSON::parse(&options.to_string()).unwrap();
-        let Ok(selection) = picker.call1(&web_sys::window().unwrap(), &options) else {
-            return notice("Could not open the Save As dialog.", true);
+        let selection = match picker.call1(&web_sys::window().unwrap(), &options) {
+            Ok(selection) => selection,
+            Err(error) => {
+                return notice(
+                    &save_error("Could not open the Save As dialog", error),
+                    true,
+                );
+            }
         };
         self.set_busy(true);
         spawn_local(async move {
@@ -1534,7 +1540,7 @@ impl Editor {
                         notice("XML saved.", false);
                     }
                     Ok(false) => notice("Save cancelled.", false),
-                    Err(_) => notice("Could not save the XML file.", true),
+                    Err(error) => notice(&error, true),
                 }
             });
         });
@@ -2070,7 +2076,17 @@ fn save_picker() -> Option<Function> {
         .ok()
 }
 
-async fn write_xml(selection: Promise, bytes: Vec<u8>) -> Result<bool, JsValue> {
+fn save_error(action: &str, error: JsValue) -> String {
+    if let Some(error) = error.dyn_ref::<DomException>() {
+        return format!("{action}. {} ({})", error.message(), error.name());
+    }
+    if let Some(error) = error.dyn_ref::<js_sys::Error>() {
+        return format!("{action}. {}", String::from(error.message()));
+    }
+    format!("{action}.")
+}
+
+async fn write_xml(selection: Promise, bytes: Vec<u8>) -> Result<bool, String> {
     let handle: FileSystemFileHandle = match selection.await {
         Ok(handle) => handle.unchecked_into(),
         Err(error)
@@ -2080,9 +2096,13 @@ async fn write_xml(selection: Promise, bytes: Vec<u8>) -> Result<bool, JsValue> 
         {
             return Ok(false);
         }
-        Err(error) => return Err(error),
+        Err(error) => return Err(save_error("Could not choose a file for saving", error)),
     };
-    let stream: FileSystemWritableFileStream = handle.create_writable().await?.unchecked_into();
+    let stream: FileSystemWritableFileStream = handle
+        .create_writable()
+        .await
+        .map_err(|error| save_error("Could not open the selected file for writing", error))?
+        .unchecked_into();
     if let Err(error) = async {
         stream
             .write_with_js_u8_array(&Uint8Array::from(bytes.as_slice()))?
@@ -2091,10 +2111,19 @@ async fn write_xml(selection: Promise, bytes: Vec<u8>) -> Result<bool, JsValue> 
     .await
     {
         let _ = stream.abort().await;
-        return Err(error);
+        return Err(save_error("Could not write the XML file", error));
     }
-    stream.close().await?;
+    stream
+        .close()
+        .await
+        .map_err(|error| save_error("Could not finish saving the XML file", error))?;
     Ok(true)
+}
+
+fn keyboard_key(event: &Event) -> Option<(&KeyboardEvent, String)> {
+    let keyboard = event.dyn_ref::<KeyboardEvent>()?;
+    let key = Reflect::get(event, &"key".into()).ok()?.as_string()?;
+    Some((keyboard, key))
 }
 
 pub fn setup() {
@@ -2215,7 +2244,9 @@ pub fn setup() {
         });
     });
     listen(&list, "keydown", |event| {
-        let event: &KeyboardEvent = event.unchecked_ref();
+        let Some((event, key)) = keyboard_key(&event) else {
+            return;
+        };
         let handled = edit(|editor| {
             if editor.busy || editor.drag.is_some() {
                 return false;
@@ -2223,11 +2254,11 @@ pub fn setup() {
             let top = editor.template.len() - 1;
             let focused = editor.selection.focused;
             let toggle = event.ctrl_key() || event.meta_key();
-            if event.key() == " " && toggle {
+            if key == " " && toggle {
                 editor.select(focused, true, false);
                 return true;
             }
-            let index = match event.key().as_str() {
+            let index = match key.as_str() {
                 "ArrowUp" => (focused + 1).min(top),
                 "ArrowDown" => focused.saturating_sub(1),
                 "Home" => top,
@@ -2505,8 +2536,10 @@ pub fn setup() {
     // Typing into a text layer on the card.
     let inline = element("designer-inline");
     listen(&inline, "keydown", |event| {
-        let event: &KeyboardEvent = event.unchecked_ref();
-        let commit = match event.key().as_str() {
+        let Some((event, key)) = keyboard_key(&event) else {
+            return;
+        };
+        let commit = match key.as_str() {
             "Enter" => true,
             "Escape" => false,
             _ => return,
@@ -2615,12 +2648,15 @@ pub fn setup() {
         });
     });
 
-    let keyboard = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+    let keyboard = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+        let Some((event, key)) = keyboard_key(&event) else {
+            return;
+        };
         if element("designer-tool").hidden() || event.default_prevented() || event.alt_key() {
             return;
         }
-        let key = event.key().to_ascii_lowercase();
-        let target = event_element(&event);
+        let key = key.to_ascii_lowercase();
+        let target = event_element(event);
         let inside = |selector: &str| {
             target
                 .as_ref()
@@ -2635,7 +2671,7 @@ pub fn setup() {
         {
             return;
         }
-        if edit(|editor| editor.shortcut(&event, &key)) == Some(true) {
+        if edit(|editor| editor.shortcut(event, &key)) == Some(true) {
             event.prevent_default();
         }
     });
