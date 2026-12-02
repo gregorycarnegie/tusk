@@ -6,11 +6,12 @@ use std::{
     collections::{BTreeSet, VecDeque},
 };
 
-use js_sys::Uint8Array;
+use js_sys::{Function, Promise, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{
-    DragEvent, Element, Event, File, HtmlButtonElement, HtmlElement, HtmlFieldSetElement,
+    DomException, DragEvent, Element, Event, File, FileSystemFileHandle,
+    FileSystemWritableFileStream, HtmlButtonElement, HtmlElement, HtmlFieldSetElement,
     HtmlImageElement, HtmlInputElement, HtmlSelectElement, KeyboardEvent, MouseEvent, PointerEvent,
     WheelEvent,
 };
@@ -1496,24 +1497,47 @@ impl Editor {
     }
 
     fn export(&mut self) -> Result<(), String> {
-        let name = input("designer-name").value();
-        let name = name.trim();
-        let name = name
-            .strip_suffix(".xml")
-            .or_else(|| name.strip_suffix(".XML"))
-            .unwrap_or(name);
-        let name = if name.is_empty() {
-            "Untitled card"
-        } else {
-            name
-        };
         save_file(
             &self.template.export()?,
-            &format!("{name}.xml"),
+            &xml_filename(),
             "application/xml;charset=utf-16",
         )?;
         self.history.saved = self.history.revision;
         Ok(())
+    }
+
+    fn save_as(&mut self) {
+        let Some(picker) = save_picker().filter(|_| !self.busy) else {
+            return;
+        };
+        let bytes = match self.template.export() {
+            Ok(bytes) => bytes,
+            Err(error) => return notice(&error, true),
+        };
+        let options = serde_json::json!({
+            "suggestedName": xml_filename(),
+            "types": [{"description": "Net2 XML template", "accept": {"application/xml": [".xml"]}}],
+            "excludeAcceptAllOption": true,
+        });
+        let options = js_sys::JSON::parse(&options.to_string()).unwrap();
+        let Ok(selection) = picker.call1(&web_sys::window().unwrap(), &options) else {
+            return notice("Could not open the Save As dialog.", true);
+        };
+        self.set_busy(true);
+        spawn_local(async move {
+            let result = write_xml(selection.unchecked_into(), bytes).await;
+            edit(|editor| {
+                editor.set_busy(false);
+                match result {
+                    Ok(true) => {
+                        editor.history.saved = editor.history.revision;
+                        notice("XML saved.", false);
+                    }
+                    Ok(false) => notice("Save cancelled.", false),
+                    Err(_) => notice("Could not save the XML file.", true),
+                }
+            });
+        });
     }
 
     /// Card millimetres per client pixel, from the card's top-left corner.
@@ -2024,6 +2048,55 @@ fn on_change(id: &str, f: impl FnMut() + 'static) {
     callback.forget();
 }
 
+fn xml_filename() -> String {
+    let name = input("designer-name").value();
+    let name = name.trim();
+    let name = name
+        .strip_suffix(".xml")
+        .or_else(|| name.strip_suffix(".XML"))
+        .unwrap_or(name);
+    if name.is_empty() {
+        "Untitled card.xml".into()
+    } else {
+        format!("{name}.xml")
+    }
+}
+
+fn save_picker() -> Option<Function> {
+    let window = web_sys::window()?;
+    Reflect::get(&window, &"showSaveFilePicker".into())
+        .ok()?
+        .dyn_into()
+        .ok()
+}
+
+async fn write_xml(selection: Promise, bytes: Vec<u8>) -> Result<bool, JsValue> {
+    let handle: FileSystemFileHandle = match selection.await {
+        Ok(handle) => handle.unchecked_into(),
+        Err(error)
+            if error
+                .dyn_ref::<DomException>()
+                .is_some_and(|e| e.name() == "AbortError") =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    };
+    let stream: FileSystemWritableFileStream = handle.create_writable().await?.unchecked_into();
+    if let Err(error) = async {
+        stream
+            .write_with_js_u8_array(&Uint8Array::from(bytes.as_slice()))?
+            .await
+    }
+    .await
+    {
+        let _ = stream.abort().await;
+        return Err(error);
+    }
+    stream.close().await?;
+    Ok(true)
+}
+
 pub fn setup() {
     EDITOR.with_borrow_mut(|slot| *slot = Some(Editor::new()));
     edit(|editor| {
@@ -2064,10 +2137,19 @@ pub fn setup() {
     });
     on_click("designer-export", || {
         edit(|editor| match editor.export() {
-            Ok(()) => notice("XML downloaded.", false),
+            Ok(()) => notice(
+                "XML download requested. Check your browser’s downloads.",
+                false,
+            ),
             Err(error) => notice(&error, true),
         });
     });
+    if save_picker().is_some() {
+        element("designer-save-as").set_hidden(false);
+        on_click("designer-save-as", || {
+            edit(Editor::save_as);
+        });
+    }
     on_click("designer-undo", || {
         edit(|editor| editor.step_history(true));
     });

@@ -1117,6 +1117,14 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                     <button id="designer-export" type="button" class="primary small">
                         "Download XML"
                     </button>
+                    <button
+                        id="designer-save-as"
+                        type="button"
+                        class="secondary small"
+                        hidden=""
+                    >
+                        "Save XML as…"
+                    </button>
                 </div>
             </fieldset>
             <p id="designer-notice" class="notice" role="status" hidden=""></p>

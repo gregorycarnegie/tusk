@@ -8,7 +8,7 @@ use web_sys::{
     Blob, BlobPropertyBag, Document, DomParser, Element, SupportedType, Url, XmlSerializer,
 };
 
-use crate::card_corners::Corners;
+use crate::card_corners::{Corners, PATCH_NAMES};
 use crate::card_fields::{self, CardField};
 
 pub const MAX_XML_BYTES: usize = 32 * 1024 * 1024;
@@ -499,7 +499,10 @@ impl Template {
         if let Some(mask) = cache.as_ref().filter(|mask| mask.size == size) {
             return Ok(Some(mask.url.clone()));
         }
-        let url: Rc<str> = entry.settings.image(width, height)?.into();
+        let url: Rc<str> = entry
+            .settings
+            .image(width, height, [0.0, 0.0, width, height])?
+            .into();
         *cache = Some(CornerMask {
             size,
             url: url.clone(),
@@ -509,50 +512,82 @@ impl Template {
 
     fn restore_corners(&mut self) {
         let layers: Vec<_> = children(&self.items).map(Layer).collect();
-        for (layer, overlay) in layers.iter().zip(layers.iter().skip(1)) {
-            let name = overlay.get("Text");
-            let Some(settings) = Corners::from_name(&name) else {
+        for (index, layer) in layers.iter().enumerate() {
+            let following = &layers[index + 1..];
+            let Some(overlay) = following.first() else {
+                break;
+            };
+            let marker = overlay.get("Text");
+            let name = marker.strip_suffix(" TL").unwrap_or(&marker);
+            let Some(settings) = Corners::from_name(name) else {
                 continue;
             };
-            if !layer.supports_corners()
-                || Corners::from_name(&layer.get("Text")).is_some()
-                || overlay.kind() != Kind::Image
-                || layer.bounds() != overlay.bounds()
-                || [
-                    ("ShapeType", "Rectangle"),
-                    ("OriginIndex", "0"),
-                    ("Locked", "True"),
-                    ("ImageFill", "Stretch"),
-                    ("Transparency", "100"),
-                    ("BorderSize", "0"),
-                ]
-                .into_iter()
-                .any(|(property, value)| overlay.get(property) != value)
-            {
+            let Some(bounds) = layer.bounds().filter(|_| layer.supports_corners()) else {
+                continue;
+            };
+            if Corners::from_name(&layer.get("Text")).is_some() {
                 continue;
             }
-            let id = overlay.get("ImageId");
-            let asset = children(&self.images).find(|node| {
-                node.tag_name() == "Image"
-                    && node.get_attribute("Id").as_deref() == Some(&id)
-                    && node.get_attribute("Name").as_deref() == Some(&name)
-            });
-            let Some(png) = asset.and_then(|node| node.text_content()).filter(|text| {
-                text.starts_with("iVBORw0KGgo") && Uint8Array::from_base64(text).is_ok()
-            }) else {
+            let [left, top, width, height] = bounds;
+            // Older Tusk templates stored one full-size overlay on the photo.
+            let ids = if let Some(id) = self.corner_overlay_id(overlay, name, bounds) {
+                Some(vec![id])
+            } else if layer.kind() == Kind::Photo {
+                following.get(..PATCH_NAMES.len()).and_then(|overlays| {
+                    overlays
+                        .iter()
+                        .zip(settings.patches(width, height))
+                        .zip(PATCH_NAMES)
+                        .map(|((overlay, [x, y, w, h]), corner)| {
+                            let name = format!("{name} {corner}");
+                            self.corner_overlay_id(overlay, &name, [left + x, top + y, w, h])
+                        })
+                        .collect()
+                })
+            } else {
+                None
+            };
+            let Some(ids) = ids else {
                 continue;
             };
             self.set_corners(layer, Some(settings));
-            if let Some(entry) = self.applied_corners(layer) {
-                let [_, _, width, height] = layer.bounds().unwrap();
-                *entry.mask.borrow_mut() = Some(CornerMask {
-                    size: [width, height],
-                    url: format!("data:image/png;base64,{png}").into(),
-                });
+            for (overlay, id) in following.iter().zip(ids) {
+                overlay.0.remove();
+                self.remove_unused_image(&id);
             }
-            overlay.0.remove();
-            self.remove_unused_image(&id);
         }
+    }
+
+    fn corner_overlay_id(&self, layer: &Layer, name: &str, bounds: [f64; 4]) -> Option<String> {
+        if layer.kind() != Kind::Image
+            || BOUNDS
+                .into_iter()
+                .zip(bounds)
+                .any(|(property, value)| layer.get(property).parse::<f64>().ok() != Some(value))
+            || [
+                ("Text", name),
+                ("ShapeType", "Rectangle"),
+                ("OriginIndex", "0"),
+                ("Locked", "True"),
+                ("ImageFill", "Stretch"),
+                ("Transparency", "100"),
+                ("BorderSize", "0"),
+            ]
+            .into_iter()
+            .any(|(property, value)| layer.get(property) != value)
+        {
+            return None;
+        }
+        let id = layer.get("ImageId");
+        children(&self.images)
+            .find(|node| {
+                node.tag_name() == "Image"
+                    && node.get_attribute("Id").as_deref() == Some(&id)
+                    && node.get_attribute("Name").as_deref() == Some(name)
+            })?
+            .text_content()
+            .filter(|png| png.starts_with("iVBORw0KGgo") && Uint8Array::from_base64(png).is_ok())?;
+        Some(id)
     }
 
     pub fn has_preview_limits(&self) -> bool {
@@ -746,7 +781,18 @@ impl Template {
         if self.corners.is_empty() {
             return Ok(root);
         }
-        if self.len() as usize + self.corners.len() > MAX_LAYERS as usize {
+        let overlays: usize = self
+            .corners
+            .iter()
+            .map(|entry| {
+                if Layer(entry.layer.clone()).kind() == Kind::Photo {
+                    PATCH_NAMES.len()
+                } else {
+                    1
+                }
+            })
+            .sum();
+        if self.len() as usize + overlays > MAX_LAYERS as usize {
             return Err(
                 "This design would export more than 250 layers including corner images.".into(),
             );
@@ -767,27 +813,50 @@ impl Template {
             let Some(settings) = self.corners(&layer) else {
                 continue;
             };
-            let url = self
-                .corner_image(&layer)?
-                .ok_or("Could not draw the corner image.")?;
-            let png = url
-                .strip_prefix("data:image/png;base64,")
-                .ok_or("Could not encode the corner image.")?;
+            let [left, top, width, height] = layer
+                .bounds()
+                .ok_or("The corner image needs valid dimensions.")?;
+            // Keep the live photo's centre clear of any Net2 image layer.
+            let patches = settings.patches(width, height);
+            let photo = layer.kind() == Kind::Photo;
+            let regions: &[_] = if photo {
+                &patches
+            } else {
+                &[[0.0, 0.0, width, height]]
+            };
             let name = settings.name();
-            let id = Self::embed_image(&images, png, &name)?;
-            let overlay = Layer::new(&self.doc, Kind::Image);
-            overlay.image_defaults("Stretch", "0");
-            for property in BOUNDS {
-                overlay.set(property, &layer.get(property));
-            }
-            overlay.set("ForeColour", "-1");
-            overlay.set("Locked", "True");
-            overlay.set("ImageId", &id);
-            overlay.set("Text", &name);
             let after = items.children().item(index + 1);
-            items
-                .insert_before(&overlay.0, after.as_ref().map(|node| node.as_ref()))
-                .unwrap();
+            for (corner, &[x, y, w, h]) in PATCH_NAMES.into_iter().zip(regions) {
+                let (name, url) = if photo {
+                    (
+                        format!("{name} {corner}"),
+                        settings.image(width, height, [x, y, w, h])?,
+                    )
+                } else {
+                    (
+                        name.clone(),
+                        self.corner_image(&layer)?
+                            .ok_or("Could not draw the corner image.")?
+                            .to_string(),
+                    )
+                };
+                let png = url
+                    .strip_prefix("data:image/png;base64,")
+                    .ok_or("Could not encode the corner image.")?;
+                let id = Self::embed_image(&images, png, &name)?;
+                let overlay = Layer::new(&self.doc, Kind::Image);
+                overlay.image_defaults("Stretch", "0");
+                for (property, value) in BOUNDS.into_iter().zip([left + x, top + y, w, h]) {
+                    overlay.set(property, &value.to_string());
+                }
+                overlay.set("ForeColour", "-1");
+                overlay.set("Locked", "True");
+                overlay.set("ImageId", &id);
+                overlay.set("Text", &name);
+                items
+                    .insert_before(&overlay.0, after.as_ref().map(|node| node.as_ref()))
+                    .unwrap();
+            }
         }
         Ok(copy)
     }

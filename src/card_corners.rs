@@ -1,5 +1,5 @@
-//! An opaque corner fill with a transparent centre. Net2 draws it as a
-//! regular image on top of the photo or artwork underneath.
+//! An opaque corner fill with a transparent centre for the designer preview
+//! and the overlay images in Net2 exports.
 use wasm_bindgen::JsCast;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
@@ -28,6 +28,7 @@ impl CornerStyle {
 
 const MARKER: &str = "Tusk corners ";
 pub const DEFAULT_SIZE: f64 = 2.5;
+pub const PATCH_NAMES: [&str; 4] = ["TL", "TR", "BL", "BR"];
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Corners {
@@ -62,37 +63,47 @@ impl Corners {
         })
     }
 
-    pub fn image(self, width: f64, height: f64) -> Result<String, String> {
+    fn radius(self, width: f64, height: f64) -> f64 {
+        self.size.min(width.min(height) / 2.0)
+    }
+
+    pub fn patches(self, width: f64, height: f64) -> [[f64; 4]; 4] {
+        let size = self.radius(width, height);
+        [
+            [0.0, 0.0, size, size],
+            [width - size, 0.0, size, size],
+            [0.0, height - size, size, size],
+            [width - size, height - size, size, size],
+        ]
+    }
+
+    pub fn image(self, width: f64, height: f64, region: [f64; 4]) -> Result<String, String> {
         let failure = || "Could not draw the corner image.".to_owned();
+        let [x, y, region_width, region_height] = region;
         let doc = web_sys::window().unwrap().document().unwrap();
         let canvas: HtmlCanvasElement = doc
             .create_element("canvas")
             .map_err(|_| failure())?
             .unchecked_into();
         let scale = (600.0_f64 / 25.4).min(2048.0 / width.max(height));
-        canvas.set_width((width * scale).round().max(1.0) as u32);
-        canvas.set_height((height * scale).round().max(1.0) as u32);
+        canvas.set_width((region_width * scale).round().max(1.0) as u32);
+        canvas.set_height((region_height * scale).round().max(1.0) as u32);
         let ctx: CanvasRenderingContext2d = canvas
             .get_context("2d")
             .ok()
             .flatten()
             .ok_or_else(failure)?
             .unchecked_into();
-        ctx.set_transform(
-            f64::from(canvas.width()) / width,
-            0.0,
-            0.0,
-            f64::from(canvas.height()) / height,
-            0.0,
-            0.0,
-        )
-        .map_err(|_| failure())?;
+        let sx = f64::from(canvas.width()) / region_width;
+        let sy = f64::from(canvas.height()) / region_height;
+        ctx.set_transform(sx, 0.0, 0.0, sy, -x * sx, -y * sy)
+            .map_err(|_| failure())?;
         ctx.set_fill_style_str(&format!("#{:06x}", self.rgb));
-        ctx.fill_rect(0.0, 0.0, width, height);
+        ctx.fill_rect(x, y, region_width, region_height);
         ctx.set_global_composite_operation("destination-out")
             .map_err(|_| failure())?;
         ctx.begin_path();
-        let r = self.size.min(width.min(height) / 2.0);
+        let r = self.radius(width, height);
         match self.style {
             CornerStyle::Rounded => ctx
                 .round_rect_with_f64(0.0, 0.0, width, height, r)

@@ -1394,10 +1394,29 @@ def designing_a_net2_card(b: Browser):
     assert title in b.text('designer-art')
     b.upload('designer-file', 'bad.xml', '<?xml version="1.0"?><CardDocument>')
     b.wait_contains('designer-notice', 'malformed XML')
-    b.click('designer-export')
-    b.wait_text('designer-notice', 'XML downloaded.')
+    b.js("$('designer-export').scrollIntoView({block: 'center'})")
+    link = b.command('element', {'using': 'css selector', 'value': '#designer-export'})
+    b.command(f'element/{next(iter(link.values()))}/click', {})
+    b.wait_starts('designer-notice', 'XML download requested.')
     raw = b.download_path('badge.xml').read_bytes()
     assert raw.startswith(b'\xff\xfe')
+    b.js("""window.realSavePicker = window.showSaveFilePicker;
+        window.showSaveFilePicker = options => {
+            window.xmlSaveOptions = options;
+            return Promise.resolve({createWritable: async () => ({
+                write: async bytes => { window.xmlSavedBytes = Array.from(bytes); },
+                close: async () => { window.xmlFileClosed = true; },
+            })});
+        };""")
+    b.shown('designer-save-as')
+    b.click('designer-save-as')
+    b.wait_text('designer-notice', 'XML saved.')
+    assert bytes(b.js('return xmlSavedBytes')) == raw
+    assert b.js("return xmlFileClosed && xmlSaveOptions.suggestedName === 'badge.xml'")
+    b.js("window.showSaveFilePicker = () => Promise.reject(new DOMException('', 'AbortError'))")
+    b.click('designer-save-as')
+    b.wait_text('designer-notice', 'Save cancelled.')
+    b.js('window.showSaveFilePicker = realSavePicker')
     root = ET.fromstring(raw)
     display_items = root.find('DisplayItems')
     assert display_items is not None, 'Exported badge is missing DisplayItems'
@@ -1494,17 +1513,24 @@ def designing_net2_photo_corners(b: Browser):
     b.click('designer-export')
     raw = b.download_path('corner-mask.xml').read_bytes()
     xml = ET.fromstring(raw)
-    card, photo, overlay = xml.findall('./DisplayItems/DisplayItem')
+    card, photo, *overlays = xml.findall('./DisplayItems/DisplayItem')
     assert card.attrib['ItemType'].endswith('.CardItem')
     assert photo.attrib['ItemType'].endswith('.ContentImageItem')
-    assert overlay.attrib['ItemType'].endswith('.ImageItem')
     photo_props = {p.attrib['name']: p.attrib['value'] for p in photo}
-    overlay_props = {p.attrib['name']: p.attrib['value'] for p in overlay}
     assert photo_props['LiveField'] == 'ImageData'
-    assert all(photo_props[key] == overlay_props[key] for key in ('LocationX', 'LocationY', 'Width', 'Height'))
-    assert overlay_props['ImageFill'] == 'Stretch' and overlay_props['Locked'] == 'True'
-    asset, = xml.findall('./Images/Image')
-    assert asset.attrib['Id'] == overlay_props['ImageId'] and asset.text == preview
+    assert photo_props['ImageId'] == ' '
+    axes = ('LocationX', 'LocationY', 'Width', 'Height')
+    x, y, w, h = (float(photo_props[key]) for key in axes)
+    size = 3.25
+    patches = [(x + dx, y + dy, size, size) for dy in (0, h - size) for dx in (0, w - size)]
+    assets = {image.get('Id'): image for image in xml.findall('./Images/Image')}
+    assert len(overlays) == len(assets) == 4
+    for overlay, bounds, corner in zip(overlays, patches, ('TL', 'TR', 'BL', 'BR')):
+        assert overlay.get('ItemType').endswith('.ImageItem')
+        props = {p.attrib['name']: p.attrib['value'] for p in overlay}
+        assert tuple(float(props[key]) for key in axes) == bounds
+        assert props['ImageFill'] == 'Stretch' and props['Locked'] == 'True'
+        assert props['Text'] == assets[props['ImageId']].get('Name') == f'Tusk corners chamfered 3.25 #40516a {corner}'
 
     encoded = json.dumps(base64.b64encode(raw).decode())
     b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "corners-reopened.xml"]]')
@@ -1521,6 +1547,29 @@ def designing_net2_photo_corners(b: Browser):
     square = ET.parse(b.download_path('corners-reopened.xml'))
     assert not square.findall('./Images/Image')
     assert len(square.findall('./DisplayItems/DisplayItem')) == 2
+
+    # Reopen an older Tusk export with a full-size overlay and upgrade it.
+    items = xml.find('DisplayItems')
+    images = xml.find('Images')
+    for overlay in overlays[1:]:
+        items.remove(overlay)
+    legacy = {p.attrib['name']: p for p in overlays[0]}
+    image_id = legacy['ImageId'].get('value')
+    for asset in list(images):
+        if asset.get('Id') != image_id:
+            images.remove(asset)
+    assets[image_id].set('Name', 'Tusk corners chamfered 3.25 #40516a')
+    assets[image_id].text = preview
+    legacy['Text'].set('value', assets[image_id].get('Name'))
+    for key in axes:
+        legacy[key].set('value', photo_props[key])
+    encoded = json.dumps(base64.b64encode(ET.tostring(xml, encoding='utf-16')).decode())
+    b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "legacy-corners.xml"]]')
+    b.wait("$('designer-name').value === 'legacy-corners'")
+    assert b.js("return $('designer-layers').children.length") == 2
+    b.click('designer-export')
+    upgraded = ET.parse(b.download_path('legacy-corners.xml'))
+    assert len(upgraded.findall('./DisplayItems/DisplayItem')) == 6
 
 
 def exporting_stock_net2_toolbox_items(b: Browser):
