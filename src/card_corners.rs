@@ -1,6 +1,6 @@
 //! Draw the designer's corner preview and supply the masks for Net2 export.
 use wasm_bindgen::JsCast;
-use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
+use web_sys::{CanvasRenderingContext2d, CanvasWindingRule, HtmlCanvasElement};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum CornerStyle {
@@ -123,16 +123,26 @@ impl Corners {
             0.0,
         )
         .map_err(|_| failure())?;
+        self.paint(&ctx, width, height)?;
+        canvas
+            .to_data_url_with_type("image/png")
+            .map_err(|_| failure())
+    }
+
+    pub fn paint(
+        self,
+        ctx: &CanvasRenderingContext2d,
+        width: f64,
+        height: f64,
+    ) -> Result<(), &'static str> {
         ctx.set_fill_style_str(&format!("#{:06x}", self.rgb));
-        ctx.fill_rect(0.0, 0.0, width, height);
-        ctx.set_global_composite_operation("destination-out")
-            .map_err(|_| failure())?;
         ctx.begin_path();
+        ctx.rect(0.0, 0.0, width, height);
         let r = self.radius(width, height);
         match self.style {
             CornerStyle::Rounded => ctx
                 .round_rect_with_f64(0.0, 0.0, width, height, r)
-                .map_err(|_| failure())?,
+                .map_err(|_| "Could not draw the corner image.")?,
             CornerStyle::Chamfered => {
                 ctx.move_to(r, 0.0);
                 for (x, y) in [
@@ -149,9 +159,7 @@ impl Corners {
                 ctx.close_path();
             }
         }
-        ctx.fill();
-        canvas
-            .to_data_url_with_type("image/png")
-            .map_err(|_| failure())
+        ctx.fill_with_canvas_winding_rule(CanvasWindingRule::Evenodd);
+        Ok(())
     }
 }

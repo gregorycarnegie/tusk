@@ -13,12 +13,13 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::{
     DomException, DragEvent, Element, Event, File, FileSystemFileHandle,
     FileSystemWritableFileStream, HtmlButtonElement, HtmlElement, HtmlFieldSetElement,
-    HtmlImageElement, HtmlInputElement, HtmlSelectElement, KeyboardEvent, MouseEvent, PointerEvent,
-    WheelEvent,
+    HtmlImageElement, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement, KeyboardEvent,
+    MouseEvent, PointerEvent, WheelEvent,
 };
 
 use crate::{
     batch_client::{save_file, stem},
+    card_art::{self, Fill, Shape, argb, colour, font_family, font_size},
     card_corners::{CornerStyle, Corners, DEFAULT_SIZE},
     card_design::{
         BOUNDS, Kind, Layer, MAX_IMAGE_BYTES, MAX_LAYERS, MAX_SIZE, MAX_XML_BYTES, MIN_SIZE,
@@ -46,6 +47,26 @@ const SAMPLE_INPUTS: [&str; 4] = [
     "designer-last",
     "designer-position",
     "designer-personnel",
+];
+const ART_NUMBERS: [(&str, &str, f64, f64, f64); 4] = [
+    ("designer-rotation", card_art::ANGLE, -360.0, 360.0, 0.0),
+    ("designer-clip-inset", card_art::INSET, 0.0, 49.0, 0.0),
+    (
+        "designer-gradient-direction",
+        card_art::DIRECTION,
+        -360.0,
+        360.0,
+        0.0,
+    ),
+    ("designer-pattern-size", card_art::TILE, 0.5, 50.0, 4.0),
+];
+const FRACTAL_INPUTS: [&str; 6] = [
+    "designer-fractal-axiom",
+    "designer-fractal-rules",
+    "designer-fractal-draw",
+    "designer-fractal-angle",
+    "designer-fractal-iterations",
+    "designer-fractal-stroke",
 ];
 
 /// CSS pixels in a millimetre: zoom levels are multiples of the printed card.
@@ -139,11 +160,13 @@ enum Gesture {
 struct Drag {
     pointer: i32,
     gesture: Gesture,
+    angle: f64,
     /// Card millimetres are (client pixels - origin) * scale.
     origin: [f64; 2],
     scale: [f64; 2],
     start: [f64; 2],
     original: [f64; 4],
+    visual: [f64; 4],
     pending: [f64; 4],
     /// Original positions for a multi-layer move.
     group: Vec<(u32, [f64; 4])>,
@@ -208,6 +231,9 @@ fn input(id: &str) -> HtmlInputElement {
 fn select(id: &str) -> HtmlSelectElement {
     element(id).unchecked_into()
 }
+fn fractal_rules() -> HtmlTextAreaElement {
+    element("designer-fractal-rules").unchecked_into()
+}
 fn disabled(id: &str, disabled: bool) {
     element(id)
         .unchecked_into::<HtmlButtonElement>()
@@ -261,6 +287,22 @@ fn place_drag_layer(index: u32, bounds: [f64; 4], dimensions: (f64, f64)) {
         if let Ok(Some(node)) = card.query_selector(&format!("[{attribute}=\"{index}\"]")) {
             place(&node.unchecked_into(), bounds, dimensions);
         }
+    }
+}
+
+fn orient(node: &HtmlElement, layer: &Layer) {
+    let angle = card_art::rotation(layer);
+    let transform = if angle == 0.0 {
+        String::new()
+    } else {
+        format!("rotate({angle}deg)")
+    };
+    style(node, "transform", &transform);
+}
+
+fn clip_layer(node: &HtmlElement, layer: &Layer) {
+    if let Some((shape, inset)) = card_art::clip(layer) {
+        style(node, "clip-path", &shape.css(inset));
     }
 }
 
@@ -366,14 +408,6 @@ fn handle_direction(name: &str) -> [f64; 2] {
     [axis('w', 'e'), axis('n', 's')]
 }
 
-fn argb(value: &str, default: u32) -> u32 {
-    value.parse::<i32>().map_or(default, |value| value as u32)
-}
-
-fn colour(value: u32) -> String {
-    format!("#{:08x}", value.rotate_left(8))
-}
-
 fn is_true(layer: &Layer, name: &str) -> bool {
     layer.get(name).eq_ignore_ascii_case("true")
 }
@@ -395,6 +429,7 @@ fn kind_of(key: &str) -> (Kind, Option<&'static str>) {
         "image" => (Kind::Image, None),
         "ellipse" => (Kind::Image, Some("Ellipse")),
         "rectangle" => (Kind::Image, Some("Rectangle")),
+        "fractal" => (Kind::Image, Some("Fractal")),
         "blank" => (Kind::Blank, None),
         "name" => (Kind::LiveText, None),
         "photo" => (Kind::Photo, None),
@@ -407,6 +442,7 @@ fn kind_name(key: &str) -> &'static str {
         "image" => "image",
         "ellipse" => "ellipse",
         "rectangle" => "rectangle",
+        "fractal" => "fractal",
         "blank" => "blank area",
         "name" => "live text",
         "photo" => "photo field",
@@ -421,6 +457,7 @@ fn layer_icon(layer: &Layer) -> &'static str {
         Kind::LiveText => card_tools::LIVE_TEXT,
         Kind::Photo => card_tools::PHOTO,
         Kind::Blank => card_tools::BLANK,
+        Kind::Image if layer.is_fractal() => card_tools::FRACTAL,
         Kind::Image if layer.is_shape() && layer.get("ShapeType") == "Ellipse" => {
             card_tools::ELLIPSE
         }
@@ -430,23 +467,13 @@ fn layer_icon(layer: &Layer) -> &'static str {
     }
 }
 
-fn font_size(layer: &Layer) -> f64 {
-    layer
-        .get("FontSize")
-        .parse::<f64>()
-        .ok()
-        .filter(|size| (0.01..=300.0).contains(size))
-        .unwrap_or(10.0)
-}
-
 fn text_style(node: &HtmlElement, layer: &Layer, width: f64) {
-    let font = layer.get("FontName").replace(['"', '\\', '\n', '\r'], " ");
     let size = font_size(layer);
     let flag = |name: &str, on: &'static str, off: &'static str| -> &'static str {
         if is_true(layer, name) { on } else { off }
     };
     for (property, value) in [
-        ("font-family", format!("\"{font}\", Arial, sans-serif")),
+        ("font-family", font_family(layer)),
         (
             "font-size",
             format!("{}cqw", (size * 25.4 / 72.0) / width * 100.0),
@@ -598,9 +625,7 @@ impl Editor {
         if self.dirty()
             && !web_sys::window()
                 .unwrap()
-                .confirm_with_message(
-                    "Replace this design? Changes since your last download will be lost.",
-                )
+                .confirm_with_message("Replace this design? Unsaved changes will be lost.")
                 .unwrap_or(false)
         {
             return;
@@ -862,6 +887,7 @@ impl Editor {
     fn render_inspector(&self) {
         let layer = self.layer();
         let kind = layer.kind();
+        let fractal = layer.is_fractal();
         let locked = kind != Kind::Card && is_true(&layer, "Locked");
         let has_bounds = layer.bounds().is_some();
         let count = self.template.len();
@@ -919,10 +945,10 @@ impl Editor {
         element("designer-font-options").set_hidden(!kind.is_text());
         element("designer-color-option")
             .set_hidden(!kind.is_text() && kind != Kind::Card && !layer.is_shape());
-        element("designer-color-label").set_text_content(Some(if kind.is_text() {
-            "Text colour"
-        } else {
-            "Colour"
+        element("designer-color-label").set_text_content(Some(match kind {
+            _ if fractal => "Stroke colour",
+            _ if kind.is_text() => "Text colour",
+            _ => "Colour",
         }));
         element("designer-background-option").set_hidden(!kind.is_text());
         element("designer-transparent-option").set_hidden(!kind.is_text());
@@ -931,9 +957,12 @@ impl Editor {
             input("designer-background").set_value(&format!("#{:06x}", background & 0xffffff));
             input("designer-transparent").set_checked(background >> 24 == 0);
         }
-        element("designer-shape-option").set_hidden(kind != Kind::Image);
-        element("designer-fill-option").set_hidden(!kind.has_image() && kind != Kind::Photo);
-        element("designer-image-option").set_hidden(!kind.has_image());
+        element("designer-shape-option").set_hidden(kind != Kind::Image || fractal);
+        select("designer-shape").set_disabled(locked);
+        element("designer-fill-option")
+            .set_hidden(fractal || (!kind.has_image() && kind != Kind::Photo));
+        element("designer-cover").set_hidden(!kind.has_image());
+        element("designer-image-option").set_hidden(!kind.has_image() || fractal);
         element("designer-lock-option").set_hidden(kind == Kind::Card);
         disabled(
             "designer-clear-image",
@@ -970,8 +999,9 @@ impl Editor {
         select("designer-align").set_value(if align.is_empty() { "Left" } else { &align });
         select("designer-field")
             .set_value(layer.live_field().map_or("imported", |field| field.key));
-        select("designer-shape").set_value(if layer.get("ShapeType") == "Ellipse" {
-            "Ellipse"
+        let shape = layer.get("ShapeType");
+        select("designer-shape").set_value(if Shape::parse(&shape).is_some() {
+            &shape
         } else {
             "Rectangle"
         });
@@ -993,6 +1023,75 @@ impl Editor {
         let background = self.template.layer(0).unwrap().get("ForeColour");
         let fill = settings.map_or(argb(&background, 0xffffffff) & 0xffffff, |c| c.rgb);
         input("designer-corner-fill").set_value(&format!("#{fill:06x}"));
+        self.render_art_controls(&layer, locked);
+        element("designer-fractal-option").set_hidden(!fractal);
+        if fractal {
+            for (id, name) in FRACTAL_INPUTS.into_iter().zip(card_art::FRACTAL_FIELDS) {
+                if id == "designer-fractal-rules" {
+                    let field = fractal_rules();
+                    field.set_value(&layer.art(name));
+                    field.set_disabled(locked);
+                } else {
+                    let field = input(id);
+                    field.set_value(&layer.art(name));
+                    field.set_disabled(locked);
+                }
+            }
+            disabled("designer-fractal-apply", locked);
+        }
+    }
+
+    fn render_art_controls(&self, layer: &Layer, locked: bool) {
+        let transform = card_art::can_transform(layer);
+        let has_clip = card_art::clip(layer).is_some();
+        let can_fill = layer.kind() == Kind::Card || (layer.is_shape() && !layer.is_fractal());
+        let fill = Fill::of(layer);
+        let can_repeat = self.selection.active != 0 && layer.bounds().is_some() && !locked;
+        for (id, visible) in [
+            ("designer-rotation-option", transform),
+            ("designer-clip-option", transform),
+            ("designer-clip-inset-option", transform && has_clip),
+            ("designer-art-fill-option", can_fill),
+            (
+                "designer-secondary-color-option",
+                can_fill && fill != Fill::Solid,
+            ),
+            (
+                "designer-gradient-direction-option",
+                can_fill && fill == Fill::Linear,
+            ),
+            (
+                "designer-pattern-size-option",
+                can_fill && fill.is_pattern(),
+            ),
+            ("designer-repeat-option", can_repeat),
+            ("designer-radial-option", can_repeat),
+        ] {
+            element(id).set_hidden(!visible);
+        }
+        for (id, property, low, high, default) in ART_NUMBERS {
+            let field = input(id);
+            field.set_value(&card_art::number(layer, property, low..=high, default).to_string());
+            field.set_disabled(locked);
+        }
+        for (id, property) in [
+            ("designer-clip", card_art::CLIP),
+            ("designer-art-fill", card_art::FILL),
+        ] {
+            let field = select(id);
+            field.set_value(&layer.art(property));
+            field.set_disabled(locked);
+        }
+        let second = input("designer-secondary-color");
+        second.set_value(&format!(
+            "#{:06x}",
+            argb(&layer.art(card_art::SECONDARY), 0xff2070b0) & 0xffffff
+        ));
+        second.set_disabled(locked);
+        let (width, height) = self.template.dimensions();
+        input("designer-radial-x").set_placeholder(&(width / 2.0).to_string());
+        input("designer-radial-y").set_placeholder(&(height / 2.0).to_string());
+        input("designer-radial-rotate").set_disabled(!transform);
     }
 
     fn draw(&self) {
@@ -1049,6 +1148,8 @@ impl Editor {
                 style(&node, "opacity", &format!("{}%", opacity.min(100)));
             }
             place(&node, bounds, dimensions);
+            orient(&node, &layer);
+            let [_, _, w, h] = bounds;
             if kind == Kind::Blank {
                 node.set_class_name("designer-layer designer-layer-blank");
                 node.set_text_content(Some("Blank area"));
@@ -1066,7 +1167,15 @@ impl Editor {
                         }),
                     None => layer.get("Text"),
                 };
-                render_text(&node, &layer, &preview, width);
+                if kind == Kind::Text
+                    && card_art::has_effects(&layer)
+                    && let Ok(canvas) = card_art::preview(&layer, w, h)
+                {
+                    canvas.set_text_content(Some(&preview));
+                    node.append_child(&canvas).unwrap();
+                } else {
+                    render_text(&node, &layer, &preview, width);
+                }
                 if self.editing == Some(i) {
                     node.set_class_name("designer-layer designer-editing");
                 }
@@ -1076,29 +1185,45 @@ impl Editor {
                 } else {
                     self.template.image_url(&layer)
                 };
+                let painted = (layer.is_shape() && card_art::has_effects(&layer)
+                    || kind == Kind::Card && Fill::of(&layer) != Fill::Solid)
+                    && card_art::preview(&layer, w, h).is_ok_and(|canvas| {
+                        node.append_child(&canvas).unwrap();
+                        true
+                    });
+                if !painted {
+                    if let Some(shape @ Shape::Polygon(_)) = Shape::parse(&layer.get("ShapeType")) {
+                        style(&node, "border-radius", "0");
+                        style(&node, "clip-path", &shape.css(0.0));
+                    }
+                    if url.is_none() {
+                        clip_layer(&node, &layer);
+                    }
+                }
                 if let Some(url) = url {
                     let image = html("img");
                     style(
                         &image,
                         "object-fit",
-                        if layer.get("ImageFill") == "Fit" {
-                            "contain"
-                        } else {
-                            "fill"
+                        match layer.get("ImageFill").as_str() {
+                            "Fit" => "contain",
+                            "Cover" => "cover",
+                            _ => "fill",
                         },
                     );
+                    clip_layer(&image, &layer);
                     let image: HtmlImageElement = image.unchecked_into();
                     image.set_alt("");
                     image.set_src(url);
                     node.append_child(&image).unwrap();
                 } else if kind == Kind::Photo || kind == Kind::Image {
-                    if layer.is_shape() {
+                    if layer.is_shape() && !painted {
                         style(
                             &node,
                             "background-color",
                             &colour(argb(&layer.get("ForeColour"), 0)),
                         );
-                    } else {
+                    } else if !painted {
                         node.set_class_name("designer-layer designer-layer-photo");
                         node.set_text_content(Some(if kind == Kind::Photo {
                             "Photo"
@@ -1115,6 +1240,8 @@ impl Editor {
                 mask.set_attribute("data-corners-for", &i.to_string())
                     .unwrap();
                 place(&mask, bounds, dimensions);
+                orient(&mask, &layer);
+                clip_layer(&mask, &layer);
                 let image: HtmlImageElement = mask.unchecked_into();
                 image.set_alt("");
                 image.set_src(&url);
@@ -1130,6 +1257,7 @@ impl Editor {
                     outline.set_attribute("data-locked", "").unwrap();
                 }
                 place(&outline, bounds, dimensions);
+                orient(&outline, &layer);
                 group.append_child(&outline).unwrap();
             }
         }
@@ -1141,6 +1269,7 @@ impl Editor {
             && let Some(bounds) = layer.bounds()
         {
             place(&outline, bounds, dimensions);
+            orient(&outline, &layer);
             if is_true(&layer, "Locked") {
                 outline.set_attribute("data-locked", "").unwrap();
             } else {
@@ -1231,6 +1360,152 @@ impl Editor {
         self.changed(before);
     }
 
+    fn repeat_grid(&mut self) {
+        let index = self.selection.active;
+        let Some([x, y, w, h]) = self
+            .movable_bounds(index)
+            .filter(|_| !self.selection.multiple())
+        else {
+            return;
+        };
+        let fields = [
+            "designer-repeat-columns",
+            "designer-repeat-rows",
+            "designer-repeat-x",
+            "designer-repeat-y",
+        ]
+        .map(input);
+        let [columns, rows, gap_x, gap_y] = fields.each_ref().map(|field| field.value_as_number());
+        if fields
+            .iter()
+            .any(|field| !field.check_validity() || !field.value_as_number().is_finite())
+        {
+            notice(
+                "Enter whole numbers for rows and columns and a valid gap for each direction.",
+                true,
+            );
+            return;
+        }
+        let (columns, rows) = (columns as u32, rows as u32);
+        let count = columns * rows;
+        if !self.can_repeat(count) {
+            return;
+        }
+        let [_, _, visual_w, visual_h] =
+            card_art::rotated_bounds([x, y, w, h], card_art::rotation(&self.layer()));
+        let (step_x, step_y) = (visual_w + gap_x, visual_h + gap_y);
+        let copies = (1..count)
+            .map(|offset| {
+                let new_x = x + f64::from(offset % columns) * step_x;
+                let new_y = y + f64::from(offset / columns) * step_y;
+                ([new_x, new_y], None)
+            })
+            .collect();
+        self.repeat_layer(copies);
+    }
+
+    fn repeat_radial(&mut self) {
+        let Some([x, y, w, h]) = self
+            .movable_bounds(self.selection.active)
+            .filter(|_| !self.selection.multiple())
+        else {
+            return;
+        };
+        let fields = [
+            "designer-radial-count",
+            "designer-radial-sweep",
+            "designer-radial-x",
+            "designer-radial-y",
+        ]
+        .map(input);
+        let [count, sweep, pivot_x, pivot_y] =
+            fields.each_ref().map(|field| field.value_as_number());
+        if fields.iter().any(|field| !field.check_validity())
+            || !count.is_finite()
+            || !sweep.is_finite()
+            || sweep == 0.0
+        {
+            notice(
+                "Enter an instance count, a nonzero sweep and a valid centre.",
+                true,
+            );
+            return;
+        }
+        let count = count as u32;
+        if !self.can_repeat(count) {
+            return;
+        }
+        let (width, height) = self.template.dimensions();
+        let pivot_x = if pivot_x.is_nan() {
+            width / 2.0
+        } else {
+            pivot_x
+        };
+        let pivot_y = if pivot_y.is_nan() {
+            height / 2.0
+        } else {
+            pivot_y
+        };
+        let relative = [x + w / 2.0 - pivot_x, y + h / 2.0 - pivot_y];
+        let layer = self.layer();
+        let rotate_copies =
+            card_art::can_transform(&layer) && input("designer-radial-rotate").checked();
+        let angle = card_art::rotation(&layer);
+        // A full turn wraps around. An arc includes the last endpoint.
+        let step = sweep
+            / f64::from(if sweep.abs() == 360.0 {
+                count
+            } else {
+                count - 1
+            });
+        let copies = (1..count)
+            .map(|offset| {
+                let turn = f64::from(offset) * step;
+                let [dx, dy] = card_art::rotate(relative, turn);
+                let rotation = rotate_copies.then(|| (angle + turn) % 360.0);
+                ([pivot_x + dx - w / 2.0, pivot_y + dy - h / 2.0], rotation)
+            })
+            .collect();
+        self.repeat_layer(copies);
+    }
+
+    fn can_repeat(&self, count: u32) -> bool {
+        if count < 2 || self.template.len() + count - 1 > MAX_LAYERS {
+            notice(
+                "Choose at least two instances and keep the card within 250 layers.",
+                true,
+            );
+            return false;
+        }
+        true
+    }
+
+    fn repeat_layer(&mut self, copies: Vec<([f64; 2], Option<f64>)>) {
+        if copies
+            .iter()
+            .any(|(point, _)| point.iter().any(|n| !(-MAX_SIZE..=MAX_SIZE).contains(n)))
+        {
+            notice(
+                "The repeat would place a copy outside the layer position range.",
+                true,
+            );
+            return;
+        }
+        self.end_inline(true);
+        let before = self.snapshot();
+        let index = self.selection.active;
+        for (offset, ([x, y], rotation)) in copies.into_iter().enumerate() {
+            let copy = self.template.duplicate(index + offset as u32);
+            let layer = self.template.layer(copy).unwrap();
+            layer.set("LocationX", &fine(x).to_string());
+            layer.set("LocationY", &fine(y).to_string());
+            if let Some(rotation) = rotation {
+                layer.set_art(card_art::ANGLE, &fine(rotation).to_string());
+            }
+        }
+        self.changed(before);
+    }
+
     /// Move the selected layer to `to` in the stack. The card stays at 0.
     fn arrange(&mut self, to: u32) {
         let from = self.selection.active;
@@ -1302,7 +1577,9 @@ impl Editor {
         let guide = frame[axis] + fraction * frame[axis + 2];
         let mut moves = Vec::new();
         for (index, bounds) in self.movable_selection() {
-            let position = fine(guide - fraction * bounds[axis + 2]);
+            let visual = self.visual_bounds(index, bounds);
+            let offset = visual[axis] - bounds[axis];
+            let position = fine(guide - offset - fraction * visual[axis + 2]);
             if !(-MAX_SIZE..=MAX_SIZE).contains(&position) {
                 notice(
                     "Aligning here would move a layer outside the allowed position range.",
@@ -1336,7 +1613,10 @@ impl Editor {
             .selection
             .layers
             .iter()
-            .filter_map(|&index| self.layer_bounds(index))
+            .filter_map(|&index| {
+                let (bounds, locked) = self.layer_bounds(index)?;
+                Some((self.visual_bounds(index, bounds), locked))
+            })
             .collect();
         if layers.len() < 2 || layers.iter().all(|&(_, locked)| locked) {
             return None;
@@ -1350,6 +1630,11 @@ impl Editor {
             return None;
         }
         Some((layer.bounds()?, is_true(&layer, "Locked")))
+    }
+
+    fn visual_bounds(&self, index: u32, bounds: [f64; 4]) -> [f64; 4] {
+        let layer = self.template.layer(index).unwrap();
+        card_art::rotated_bounds(bounds, card_art::rotation(&layer))
     }
 
     fn movable_bounds(&self, index: u32) -> Option<[f64; 4]> {
@@ -1423,6 +1708,7 @@ impl Editor {
         let field = input("designer-inline");
         let dimensions @ (width, _) = self.template.dimensions();
         place(&field, bounds, dimensions);
+        orient(&field, &layer);
         text_style(&field, &layer, width);
         field.set_value(&layer.get("Text"));
         field.set_hidden(false);
@@ -1497,28 +1783,105 @@ impl Editor {
         }
     }
 
-    fn export(&mut self, as_zip: bool) -> Result<(), String> {
-        let bytes = self.template.export()?;
-        let name = xml_filename();
-        if as_zip {
-            download_zip(&bytes, &name)?;
-        } else {
-            save_file(&bytes, &name, "application/xml;charset=utf-16")?;
+    fn update_art(&mut self, property: &str, value: &str) {
+        let layer = self.layer();
+        if !self.selection.multiple() && !is_true(&layer, "Locked") && layer.art(property) != value
+        {
+            let before = self.snapshot();
+            layer.set_art(property, value);
+            self.changed(before);
         }
+    }
+
+    fn update_fractal(&mut self) {
+        let layer = self.layer();
+        if self.selection.multiple() || !layer.is_fractal() || is_true(&layer, "Locked") {
+            return;
+        }
+        let source = FRACTAL_INPUTS.map(|id| {
+            if id == "designer-fractal-rules" {
+                fractal_rules().value()
+            } else {
+                input(id).value()
+            }
+        });
+        if let Err(error) = card_art::validate_fractal(source.clone()) {
+            notice(&error, true);
+            return;
+        }
+        if source != card_art::FRACTAL_FIELDS.map(|name| layer.art(name)) {
+            let before = self.snapshot();
+            for (name, value) in card_art::FRACTAL_FIELDS.into_iter().zip(source) {
+                layer.set_art(name, &value);
+            }
+            self.changed(before);
+        } else {
+            self.preview_notice();
+        }
+    }
+
+    fn save_project(&mut self) -> Result<(), String> {
+        self.cancel_drag();
+        self.end_inline(true);
+        let bytes = self.template.save_project()?;
+        save_file(
+            &bytes,
+            &design_filename("tusk"),
+            "application/xml;charset=utf-16",
+        )?;
         self.history.saved = self.history.revision;
         Ok(())
+    }
+
+    fn finish_export(&mut self, lossy: bool, message: &str) {
+        if !lossy {
+            self.history.saved = self.history.revision;
+        }
+        if self.dirty() {
+            notice(
+                &format!("{message} Save the Tusk design to keep the artwork editable."),
+                false,
+            );
+        } else {
+            notice(message, false);
+        }
+    }
+
+    fn export(&mut self, as_zip: bool, message: &'static str) {
+        self.cancel_drag();
+        self.end_inline(true);
+        let template = self.template.snapshot();
+        let lossy = template.loses_tusk_data();
+        let name = design_filename("xml");
+        self.set_busy(true);
+        spawn_local(async move {
+            let result = template.export().await.and_then(|bytes| {
+                if as_zip {
+                    download_zip(&bytes, &name)
+                } else {
+                    save_file(&bytes, &name, "application/xml;charset=utf-16")
+                }
+            });
+            edit(|editor| {
+                editor.set_busy(false);
+                match result {
+                    Ok(()) => editor.finish_export(lossy, message),
+                    Err(error) => notice(&error, true),
+                }
+            });
+        });
     }
 
     fn save_as(&mut self) {
         let Some(picker) = save_picker().filter(|_| !self.busy) else {
             return;
         };
-        let bytes = match self.template.export() {
-            Ok(bytes) => bytes,
-            Err(error) => return notice(&error, true),
-        };
+        self.cancel_drag();
+        self.end_inline(true);
+        let template = self.template.snapshot();
+        let lossy = template.loses_tusk_data();
         let options = serde_json::json!({
-            "suggestedName": xml_filename(),
+            "suggestedName": design_filename("xml"),
             "types": [{"description": "Net2 XML template", "accept": {"application/xml": [".xml"]}}],
             "excludeAcceptAllOption": true,
         });
@@ -1534,14 +1897,11 @@ impl Editor {
         };
         self.set_busy(true);
         spawn_local(async move {
-            let result = write_xml(selection.unchecked_into(), bytes).await;
+            let result = write_xml(selection.unchecked_into(), template).await;
             edit(|editor| {
                 editor.set_busy(false);
                 match result {
-                    Ok(true) => {
-                        editor.history.saved = editor.history.revision;
-                        notice("XML saved.", false);
-                    }
+                    Ok(true) => editor.finish_export(lossy, "XML saved."),
                     Ok(false) => notice("Save cancelled.", false),
                     Err(error) => notice(&error, true),
                 }
@@ -1573,7 +1933,8 @@ impl Editor {
             if self.selection.contains(i) || layer.kind() == Kind::Unsupported {
                 continue;
             }
-            if let Some([x, y, w, h]) = layer.bounds() {
+            if let Some(bounds) = layer.bounds() {
+                let [x, y, w, h] = card_art::rotated_bounds(bounds, card_art::rotation(&layer));
                 targets[0].extend([x, x + w / 2.0, x + w]);
                 targets[1].extend([y, y + h / 2.0, y + h]);
             }
@@ -1652,13 +2013,22 @@ impl Editor {
             _ => enclosing_bounds(group.iter().map(|&(_, bounds)| bounds))
                 .unwrap_or_else(|| self.layer().bounds().unwrap()),
         };
+        let angle = card_art::rotation(&self.layer());
+        let visual = enclosing_bounds(
+            group
+                .iter()
+                .map(|&(index, bounds)| self.visual_bounds(index, bounds)),
+        )
+        .unwrap_or_else(|| card_art::rotated_bounds(original, angle));
         self.drag = Some(Drag {
             pointer: event.pointer_id(),
             gesture,
+            angle,
             origin,
             scale,
             start,
             original,
+            visual,
             pending: original,
             group,
             targets: self.snap_targets(),
@@ -1685,9 +2055,14 @@ impl Editor {
             return;
         }
         drag.moved = true;
+        let rotated_resize = matches!(drag.gesture, Gesture::Resize(_)) && drag.angle != 0.0;
+        if rotated_resize {
+            delta = card_art::rotate(delta, -drag.angle);
+            drag.pending = drag.original;
+        }
         let threshold = drag.scale.map(|scale| scale * SNAP_PX);
         // Ctrl or Cmd turns snapping off while held.
-        let snapping = !(event.ctrl_key() || event.meta_key());
+        let snapping = !(event.ctrl_key() || event.meta_key() || rotated_resize);
         let centred = event.alt_key();
         let mut guides = [None, None];
         match drag.gesture {
@@ -1697,12 +2072,13 @@ impl Editor {
                     delta[usize::from(pixels[0].abs() >= pixels[1].abs())] = 0.0;
                 }
                 for axis in 0..2 {
-                    let size = drag.original[axis + 2];
+                    let size = drag.visual[axis + 2];
+                    let edge = drag.visual[axis] + delta[axis];
                     let mut position = drag.original[axis] + delta[axis];
                     if snapping
                         && !(event.shift_key() && delta[axis] == 0.0)
                         && let Some((offset, guide)) = snap(
-                            &[position, position + size / 2.0, position + size],
+                            &[edge, edge + size / 2.0, edge + size],
                             &drag.targets[axis],
                             threshold[axis],
                         )
@@ -1835,6 +2211,16 @@ impl Editor {
                     drag.pending[axis + 2] = hundredths(size[axis].abs()).clamp(MIN_SIZE, MAX_SIZE);
                 }
             }
+        }
+        if rotated_resize {
+            let [x, y, w, h] = drag.original;
+            let [left, top, width, height] = drag.pending;
+            let [dx, dy] = card_art::rotate(
+                [left - x + (width - w) / 2.0, top - y + (height - h) / 2.0],
+                drag.angle,
+            );
+            drag.pending[0] = fine((x + (w - width) / 2.0 + dx).clamp(-MAX_SIZE, MAX_SIZE));
+            drag.pending[1] = fine((y + (h - height) / 2.0 + dy).clamp(-MAX_SIZE, MAX_SIZE));
         }
         let (gesture, pending) = (drag.gesture, drag.pending);
         if gesture == Gesture::Create {
@@ -2024,28 +2410,37 @@ async fn load_file(file: File, action: FileAction) {
         });
         return;
     }
-    let result = read_file(&file, MAX_IMAGE_BYTES).await;
+    let result = async {
+        let data = read_file(&file, MAX_IMAGE_BYTES).await?;
+        let image = match action {
+            FileAction::Image => PreviewImage::artwork(&data).await?,
+            FileAction::Portrait => PreviewImage::new(&data)?,
+            FileAction::Template => unreachable!(),
+        };
+        Ok::<_, String>((data, image))
+    }
+    .await;
     edit(|editor| {
         editor.set_busy(false);
         match (action, result) {
             (_, Err(error)) => notice(&error, true),
-            (FileAction::Image, Ok(data)) => {
+            (FileAction::Image, Ok((data, image))) => {
                 let layer = editor.layer();
                 let before = editor.snapshot();
-                match editor.template.set_image(&layer, data, stem(&file.name())) {
+                match editor
+                    .template
+                    .set_image(&layer, &data, image, stem(&file.name()))
+                {
                     Ok(()) => editor.changed(before),
                     Err(error) => notice(&error, true),
                 }
             }
-            (FileAction::Portrait, Ok(data)) => match PreviewImage::new(&data) {
-                Ok(image) => {
-                    editor.portrait = Some(image);
-                    disabled("designer-clear-photo", false);
-                    editor.draw();
-                    editor.preview_notice();
-                }
-                Err(error) => notice(&error, true),
-            },
+            (FileAction::Portrait, Ok((_, image))) => {
+                editor.portrait = Some(image);
+                disabled("designer-clear-photo", false);
+                editor.draw();
+                editor.preview_notice();
+            }
             (FileAction::Template, Ok(_)) => unreachable!(),
         }
     });
@@ -2057,18 +2452,21 @@ fn on_change(id: &str, f: impl FnMut() + 'static) {
     callback.forget();
 }
 
-fn xml_filename() -> String {
+fn design_filename(extension: &str) -> String {
     let name = input("designer-name").value();
     let name = name.trim();
     let name = name
-        .strip_suffix(".xml")
-        .or_else(|| name.strip_suffix(".XML"))
-        .unwrap_or(name);
-    if name.is_empty() {
-        "Untitled card.xml".into()
+        .rsplit_once('.')
+        .filter(|&(_, suffix)| {
+            suffix.eq_ignore_ascii_case("xml") || suffix.eq_ignore_ascii_case("tusk")
+        })
+        .map_or(name, |(name, _)| name);
+    let name = if name.is_empty() {
+        "Untitled card"
     } else {
-        format!("{name}.xml")
-    }
+        name
+    };
+    format!("{name}.{extension}")
 }
 
 fn download_zip(xml: &[u8], name: &str) -> Result<(), String> {
@@ -2104,7 +2502,7 @@ fn save_error(action: &str, error: JsValue) -> String {
     format!("{action}.")
 }
 
-async fn write_xml(selection: Promise, bytes: Vec<u8>) -> Result<bool, String> {
+async fn write_xml(selection: Promise, template: Template) -> Result<bool, String> {
     let handle: FileSystemFileHandle = match selection.await {
         Ok(handle) => handle.unchecked_into(),
         Err(error)
@@ -2116,6 +2514,7 @@ async fn write_xml(selection: Promise, bytes: Vec<u8>) -> Result<bool, String> {
         }
         Err(error) => return Err(save_error("Could not choose a file for saving", error)),
     };
+    let bytes = template.export().await?;
     let stream: FileSystemWritableFileStream = handle
         .create_writable()
         .await
@@ -2182,6 +2581,12 @@ pub fn setup() {
     on_click("designer-new", || {
         edit(|editor| editor.replace(Template::blank(), "Untitled card"));
     });
+    on_click("designer-save-project", || {
+        edit(|editor| match editor.save_project() {
+            Ok(()) => notice("Editable Tusk design downloaded.", false),
+            Err(error) => notice(&error, true),
+        });
+    });
     for (button, as_zip, message) in [
         (
             "designer-export",
@@ -2195,10 +2600,7 @@ pub fn setup() {
         ),
     ] {
         on_click(button, move || {
-            edit(|editor| match editor.export(as_zip) {
-                Ok(()) => notice(message, false),
-                Err(error) => notice(&error, true),
-            });
+            edit(|editor| editor.export(as_zip, message));
         });
     }
     if save_picker().is_some() {
@@ -2240,6 +2642,15 @@ pub fn setup() {
     });
     on_click("designer-duplicate", || {
         edit(Editor::duplicate);
+    });
+    on_click("designer-repeat", || {
+        edit(Editor::repeat_grid);
+    });
+    on_click("designer-radial-repeat", || {
+        edit(Editor::repeat_radial);
+    });
+    on_click("designer-fractal-apply", || {
+        edit(Editor::update_fractal);
     });
     on_click("designer-forward", || {
         edit(|editor| editor.arrange(editor.selection.active + 1));
@@ -2476,7 +2887,6 @@ pub fn setup() {
     for (id, property) in [
         ("designer-align", "TextAlignment"),
         ("designer-fill", "ImageFill"),
-        ("designer-shape", "ShapeType"),
     ] {
         on_change(id, move || {
             edit(|editor| {
@@ -2486,6 +2896,65 @@ pub fn setup() {
             });
         });
     }
+    on_change("designer-shape", || {
+        edit(|editor| {
+            let layer = editor.layer();
+            let shape = select("designer-shape").value();
+            if layer.kind() != Kind::Image
+                || layer.is_fractal()
+                || is_true(&layer, "Locked")
+                || Shape::parse(&shape).is_none()
+            {
+                return;
+            }
+            let before = editor.snapshot();
+            layer.set("ShapeType", &shape);
+            if !layer.supports_corners() {
+                editor.template.set_corners(&layer, None);
+            }
+            editor.changed(before);
+        });
+    });
+    for (id, property) in [
+        ("designer-clip", card_art::CLIP),
+        ("designer-art-fill", card_art::FILL),
+    ] {
+        on_change(id, move || {
+            edit(|editor| editor.update_art(property, &select(id).value()));
+        });
+    }
+    for (id, property, _, _, default) in ART_NUMBERS {
+        on_change(id, move || {
+            edit(|editor| {
+                let field = input(id);
+                let value = field.value_as_number();
+                if !value.is_finite() || !field.check_validity() {
+                    editor.render_inspector();
+                    notice("Enter a number within the field’s range.", true);
+                    return;
+                }
+                editor.update_art(
+                    property,
+                    &if value == default {
+                        String::new()
+                    } else {
+                        value.to_string()
+                    },
+                );
+            });
+        });
+    }
+    on_change("designer-secondary-color", || {
+        let hex = input("designer-secondary-color").value();
+        if let Ok(rgb) = u32::from_str_radix(hex.trim_start_matches('#'), 16) {
+            edit(|editor| {
+                editor.update_art(
+                    card_art::SECONDARY,
+                    &((0xff000000 | rgb) as i32).to_string(),
+                )
+            });
+        }
+    });
     on_change("designer-font-size", || {
         let Ok(size) = select("designer-font-size").value().parse::<u8>() else {
             return;

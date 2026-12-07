@@ -1684,6 +1684,219 @@ def exporting_stock_net2_toolbox_items(b: Browser):
     assert 'Ellipse' in b.text('designer-layers') and 'Blank area' in b.text('designer-layers')
 
 
+def exporting_editable_card_artwork(b: Browser):
+    def change(id, value):
+        b.js(f"$('{id}').value = {json.dumps(value)}; $('{id}').dispatchEvent(new Event('change'))")
+
+    def bounds(x, y, w, h):
+        for field, value in zip(['x', 'y', 'width', 'height'], [x, y, w, h]):
+            change(f'designer-{field}', str(value))
+
+    def pixels(data, points):
+        return b.js(f"""return (async () => {{
+            const image = new Image();
+            image.src = 'data:image/png;base64,' + {json.dumps(data)};
+            await image.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = image.naturalWidth;
+            canvas.height = image.naturalHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(image, 0, 0);
+            return {json.dumps(points)}.map(([x, y]) => [...ctx.getImageData(
+                x * canvas.width, y * canvas.height, 1, 1).data]);
+        }})()""")
+
+    b.click('designer-tab', 'designer-new')
+    b.wait("$('designer-layers').children.length === 1")
+    change('designer-name', 'editable-art')
+    change('designer-art-fill', 'checker')
+    b.click('designer-tool-rectangle', 'designer-add')
+    bounds(4, 6, 12, 10)
+    change('designer-shape', 'Triangle')
+    change('designer-color', '#ff0000')
+    change('designer-art-fill', 'linear')
+    change('designer-secondary-color', '#0000ff')
+    b.js("$('designer-repeat-option').open = true")
+    change('designer-repeat-columns', '2')
+    change('designer-repeat-rows', '1')
+    b.click('designer-repeat')
+    b.wait("$('designer-layers').children.length === 3")
+    assert b.text('designer-layers').count('Triangle') == 2
+    b.click('designer-undo')
+    b.wait("$('designer-layers').children.length === 2")
+    b.click('designer-redo')
+
+    b.click('designer-tool-image', 'designer-add')
+    bounds(36, 8, 24, 12)
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60">'
+           '<rect width="60" height="60" fill="red"/>'
+           '<rect x="60" width="60" height="60" fill="lime"/></svg>')
+    b.choose_files('designer-image-file', f'[[{json.dumps(svg)}, "two-colours.svg"]]')
+    b.wait("!!$('designer-art').querySelector('[data-layer=\"3\"] img')?.naturalWidth")
+    change('designer-fill', 'Cover')
+    change('designer-clip', 'Ellipse')
+    change('designer-clip-inset', '10')
+    change('designer-rotation', '90')
+    assert b.js("""return $('designer-art').querySelector('[data-layer="3"]').style.transform""") == 'rotate(90deg)'
+
+    b.click('designer-add')
+    bounds(64, 8, 10, 10)
+    b.choose_files('designer-image-file', """(() => {
+        const tile = document.createElement('canvas');
+        tile.width = tile.height = 10;
+        const ctx = tile.getContext('2d');
+        ctx.fillStyle = 'rgb(20, 40, 120)';
+        ctx.fillRect(0, 0, 10, 10);
+        const data = tile.toDataURL('image/webp').split(',')[1];
+        return [[Uint8Array.from(atob(data), ch => ch.charCodeAt(0)), 'tile.webp']];
+    })()""")
+    b.wait("!!$('designer-art').querySelector('[data-layer=\"4\"] img')?.naturalWidth")
+
+    b.click('designer-tool-text', 'designer-add')
+    bounds(4, 27, 20, 6)
+    change('designer-text', 'Staff')
+    change('designer-rotation', '12')
+    b.click('designer-tool-name', 'designer-add', 'designer-tool-photo', 'designer-add')
+    b.click('designer-save-project')
+    project = b.download_path('editable-art.tusk').read_bytes()
+    model = ET.fromstring(project)
+    assert model.get('TuskVersion') == '1'
+    assert [image.get('TuskSourceFormat') for image in model.findall('./Images/Image')] == ['image/svg+xml', 'image/webp']
+    assert base64.b64decode(model.find('./Images/Image').text).decode() == svg
+
+    b.click('designer-new')
+    b.wait("$('designer-layers').children.length === 1")
+    encoded = json.dumps(base64.b64encode(project).decode())
+    b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "editable-art.tusk"]]')
+    b.wait("$('designer-layers').children.length === 8")
+    b.click('designer-layer-3')
+    assert b.js("return [$('designer-clip').value, $('designer-clip-inset').value, $('designer-rotation').value]") == ['Ellipse', '10', '90']
+    b.click('designer-export')
+    raw = b.download_path('editable-art.xml').read_bytes()
+    result = ET.fromstring(raw)
+    assert all(not any(key.startswith('Tusk') for key in node.attrib) for node in result.iter())
+    layers = result.findall('./DisplayItems/DisplayItem')
+    assert [layer.get('ItemType').rsplit('.', 1)[1] for layer in layers] == [
+        'CardItem', *['ImageItem'] * 5, 'ContentTextItem', 'ContentImageItem',
+    ]
+    fields = [{p.get('name'): p.get('value') for p in layer} for layer in layers]
+    assert float(fields[2]['LocationX']) == 18
+    svg_bounds = [round(float(fields[3][key]), 5) for key in ['LocationX', 'LocationY', 'Width', 'Height']]
+    assert svg_bounds == [42, 2, 12, 24], svg_bounds
+    assert fields[-2]['LiveField'] == 'FirstInitial, SecondInitial, FirstName, MiddleName, Surname'
+    assert fields[-1]['LiveField'] == 'ImageData'
+    images = {image.get('Id'): image.text for image in result.findall('./Images/Image')}
+    assert len(images) == 5 and all(data.startswith('iVBORw0KGgo') for data in images.values())
+    assert pixels(images[fields[0]['ImageId']], [[.01, .01], [.03, .01]]) == [
+        [32, 112, 176, 255], [255, 255, 255, 255],
+    ]
+    clear, left, right = pixels(images[fields[1]['ImageId']], [[.02, .02], [.3, .75], [.7, .75]])
+    assert clear[3] == 0 and left[0] > right[0] and left[2] < right[2]
+    assert pixels(images[fields[3]['ImageId']], [[.02, .02], [.5, .25], [.5, .75]]) == [
+        [0, 0, 0, 0], [255, 0, 0, 255], [0, 255, 0, 255],
+    ]
+    assert pixels(images[fields[4]['ImageId']], [[.5, .5]])[0][3] == 255
+    b.click('designer-export-zip')
+    with zipfile.ZipFile(b.download_path('editable-art.zip')) as archive:
+        assert archive.read('editable-art.xml') == raw
+
+    # A plain Net2 XML keeps formats Tusk cannot export, instead of converting them.
+    for node in model.iter():
+        for key in [key for key in node.attrib if key.startswith('Tusk')]:
+            del node.attrib[key]
+    for prop in model.iter('Property'):
+        if prop.get('name') == 'ImageFill' and prop.get('value') == 'Cover':
+            prop.set('value', 'Fit')
+    sources = {image.get('Id'): image.text for image in model.findall('./Images/Image')}
+    encoded = json.dumps(base64.b64encode(ET.tostring(model, encoding='utf-16')).decode())
+    b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "plain-art.xml"]]')
+    b.wait("$('designer-name').value === 'plain-art'")
+    b.click('designer-export')
+    plain = ET.parse(b.download_path('plain-art.xml')).getroot()
+    kept = {image.get('Id'): image.text for image in plain.findall('./Images/Image')}
+    assert all(kept.get(id) == data for id, data in sources.items())
+    plain_ids = [{p.get('name'): p.get('value') for p in layer}.get('ImageId')
+                 for layer in plain.findall('./DisplayItems/DisplayItem')]
+    assert set(sources) <= set(plain_ids)
+
+
+def designing_fractals_and_radial_repeats(b: Browser):
+    def change(id, value):
+        b.js(f"$('{id}').value = {json.dumps(value)}; $('{id}').dispatchEvent(new Event('change'))")
+
+    b.click('designer-tab', 'designer-new', 'designer-tool-fractal', 'designer-add')
+    b.wait("!!$('designer-art').querySelector('[data-layer=\"1\"] canvas')")
+    b.shown('designer-fractal-option')
+    change('designer-name', 'fractal-rosette')
+    for field, value in [('x', '45'), ('y', '15'), ('width', '10'), ('height', '10')]:
+        change('designer-' + field, value)
+    change('designer-fractal-axiom', 'F+F+F+F')
+    change('designer-fractal-rules', 'F=FFFF\n# one rule per line')
+    change('designer-fractal-angle', '90')
+    change('designer-fractal-iterations', '12')
+    b.click('designer-fractal-apply')
+    b.wait_contains('designer-notice', '50,000 symbols')
+    change('designer-fractal-rules', 'F -> FF\n# custom square')
+    change('designer-fractal-iterations', '2')
+    change('designer-fractal-stroke', '0.5')
+    b.click('designer-fractal-apply')
+    assert b.text('designer-notice') == ''
+
+    b.js("$('designer-radial-option').open = true")
+    for field, value in [('x', '40'), ('y', '20'), ('count', '4')]:
+        change('designer-radial-' + field, value)
+    b.click('designer-radial-repeat')
+    b.wait("$('designer-layers').children.length === 5")
+    assert b.js("""return [...$('designer-art').querySelectorAll('[data-layer]')].slice(1)
+        .map(layer => layer.style.transform)""") == ['', 'rotate(90deg)', 'rotate(180deg)', 'rotate(270deg)']
+    b.click('designer-undo')
+    b.wait("$('designer-layers').children.length === 2")
+
+    change('designer-radial-count', '3')
+    change('designer-radial-sweep', '-90')
+    b.click('designer-radial-rotate', 'designer-radial-repeat', 'designer-layer-3')
+    assert b.js("return [$('designer-x').value, $('designer-y').value, $('designer-rotation').value]") == ['35', '5', '0']
+    b.click('designer-undo')
+    change('designer-radial-count', '4')
+    change('designer-radial-sweep', '360')
+    b.click('designer-radial-rotate', 'designer-radial-repeat', 'designer-save-project')
+    project = b.download_path('fractal-rosette.tusk').read_bytes()
+    model = ET.fromstring(project)
+    editable = model.findall('./DisplayItems/DisplayItem')[1:]
+    assert len(editable) == 4
+    assert all(layer.get('TuskRules') == 'F -> FF\n# custom square' for layer in editable)
+
+    b.click('designer-new')
+    encoded = json.dumps(base64.b64encode(project).decode())
+    b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "fractal-rosette.tusk"]]')
+    b.wait("$('designer-layers').children.length === 5")
+    b.click('designer-layer-1')
+    assert b.js("return $('designer-fractal-rules').value") == 'F -> FF\n# custom square'
+    b.click('designer-export')
+    raw = b.download_path('fractal-rosette.xml').read_bytes()
+    model = ET.fromstring(raw)
+    assert all(not any(key.startswith('Tusk') for key in node.attrib) for node in model.iter())
+    layers = model.findall('./DisplayItems/DisplayItem')[1:]
+    fields = [{p.get('name'): p.get('value') for p in layer} for layer in layers]
+    assert [(round(float(p['LocationX']), 5), round(float(p['LocationY']), 5)) for p in fields] == [
+        (45, 15), (35, 25), (25, 15), (35, 5),
+    ]
+    images = {node.get('Id'): node.text for node in model.findall('./Images/Image')}
+    png = images[fields[0]['ImageId']]
+    assert png.startswith('iVBORw0KGgo')
+    assert b.js(f"""return (async () => {{
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + {json.dumps(png)};
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0);
+        return [.025, .5].map(y => ctx.getImageData(canvas.width / 2, y * canvas.height, 1, 1).data[3]);
+    }})()""") == [255, 0]
+
+
 def previewing_live_net2_data_in_designer(b: Browser):
     def change(id, value):
         b.js(f"$('{id}').value = {json.dumps(value)}; $('{id}').dispatchEvent(new Event('change'))")
@@ -1916,6 +2129,8 @@ SCENARIOS = [
     designing_a_net2_card,
     designing_net2_photo_corners,
     exporting_stock_net2_toolbox_items,
+    exporting_editable_card_artwork,
+    designing_fractals_and_radial_repeats,
     previewing_live_net2_data_in_designer,
     editing_multiple_layers,
     editing_layers_on_the_canvas,

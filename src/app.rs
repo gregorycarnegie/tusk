@@ -1106,23 +1106,30 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                         "New card"
                     </button>
                     <button id="designer-open" type="button" class="secondary small">
-                        "Open XML"
+                        "Open design"
                     </button>
                     <input
                         id="designer-file"
                         type="file"
-                        accept=".xml,application/xml,text/xml"
+                        accept=".tusk,.xml,application/xml,text/xml"
                         hidden=""
                     >
-                    <button id="designer-export" type="button" class="primary small">
-                        "Download XML"
+                    <button
+                        id="designer-save-project"
+                        type="button"
+                        class="primary small"
+                    >
+                        "Save Tusk design"
+                    </button>
+                    <button id="designer-export" type="button" class="secondary small">
+                        "Download Net2 XML"
                     </button>
                     <button
                         id="designer-export-zip"
                         type="button"
                         class="secondary small"
                     >
-                        "Download ZIP"
+                        "Download Net2 ZIP"
                     </button>
                     <button
                         id="designer-save-as"
@@ -1130,7 +1137,7 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                         class="secondary small"
                         hidden=""
                     >
-                        "Save XML as…"
+                        "Save Net2 XML as…"
                     </button>
                 </div>
             </fieldset>
@@ -1599,6 +1606,78 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                 <span id="designer-color-label">"Colour"</span>
                                 <input id="designer-color" type="color" value="#000000">
                             </label>
+                            <div
+                                id="designer-fractal-option"
+                                class="designer-fields designer-wide"
+                                hidden=""
+                            >
+                                <label class="entry designer-wide">
+                                    <span>"Axiom"</span>
+                                    <input
+                                        id="designer-fractal-axiom"
+                                        type="text"
+                                        maxlength="4096"
+                                        spellcheck="false"
+                                    >
+                                </label>
+                                <label class="entry designer-wide">
+                                    <span>"Rules (one per line)"</span>
+                                    <textarea
+                                        id="designer-fractal-rules"
+                                        rows="3"
+                                        maxlength="4096"
+                                        spellcheck="false"
+                                    ></textarea>
+                                </label>
+                                <label class="entry">
+                                    <span>"Draw symbols"</span>
+                                    <input
+                                        id="designer-fractal-draw"
+                                        type="text"
+                                        maxlength="51"
+                                        spellcheck="false"
+                                    >
+                                </label>
+                                <label class="entry">
+                                    <span>"Turn angle (°)"</span>
+                                    <input
+                                        id="designer-fractal-angle"
+                                        type="number"
+                                        min="0"
+                                        max="360"
+                                        step="any"
+                                    >
+                                </label>
+                                <label class="entry">
+                                    <span>"Iterations"</span>
+                                    <input
+                                        id="designer-fractal-iterations"
+                                        type="number"
+                                        min="0"
+                                        max="12"
+                                    >
+                                </label>
+                                <label class="entry">
+                                    <span>"Stroke width (mm)"</span>
+                                    <input
+                                        id="designer-fractal-stroke"
+                                        type="number"
+                                        min="0.05"
+                                        max="5"
+                                        step="any"
+                                    >
+                                </label>
+                                <p class="hint designer-wide">
+                                    "Use rules like F=F+F--F+F. + turns left, − turns right, f moves without drawing, [ ] make branches, and | turns back."
+                                </p>
+                                <button
+                                    id="designer-fractal-apply"
+                                    type="button"
+                                    class="secondary small designer-wide"
+                                >
+                                    "Apply L-system"
+                                </button>
+                            </div>
                             <label
                                 id="designer-background-option"
                                 class="entry"
@@ -1626,15 +1705,85 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                             <label id="designer-shape-option" class="entry">
                                 <span>"Shape"</span>
                                 <select id="designer-shape">
-                                    <option value="Rectangle">"Rectangle"</option>
-                                    <option value="Ellipse">"Ellipse"</option>
+                                    for (value, label) in tusk::card_tools::SHAPES {
+                                        <option value=(value)>(label)</option>
+                                    }
                                 </select>
+                            </label>
+                            <label id="designer-rotation-option" class="entry">
+                                <span>"Rotation (°)"</span>
+                                <input
+                                    id="designer-rotation"
+                                    type="number"
+                                    min="-360"
+                                    max="360"
+                                    step="any"
+                                >
+                            </label>
+                            <label id="designer-clip-option" class="entry">
+                                <span>"Clip to shape"</span>
+                                <select id="designer-clip">
+                                    <option value="">"None"</option>
+                                    for (value, label) in tusk::card_tools::SHAPES {
+                                        <option value=(value)>(label)</option>
+                                    }
+                                </select>
+                            </label>
+                            <label id="designer-clip-inset-option" class="entry">
+                                <span>"Clip inset (%)"</span>
+                                <input
+                                    id="designer-clip-inset"
+                                    type="number"
+                                    min="0"
+                                    max="49"
+                                    step="any"
+                                >
+                            </label>
+                            <label id="designer-art-fill-option" class="entry">
+                                <span>"Fill"</span>
+                                <select id="designer-art-fill">
+                                    for (value, label) in tusk::card_tools::ART_FILLS {
+                                        <option value=(value)>(label)</option>
+                                    }
+                                </select>
+                            </label>
+                            <label id="designer-secondary-color-option" class="entry">
+                                <span>"Second colour"</span>
+                                <input
+                                    id="designer-secondary-color"
+                                    type="color"
+                                    value="#2070b0"
+                                >
+                            </label>
+                            <label
+                                id="designer-gradient-direction-option"
+                                class="entry"
+                            >
+                                <span>"Gradient angle (°)"</span>
+                                <input
+                                    id="designer-gradient-direction"
+                                    type="number"
+                                    min="-360"
+                                    max="360"
+                                    step="any"
+                                >
+                            </label>
+                            <label id="designer-pattern-size-option" class="entry">
+                                <span>"Pattern size (mm)"</span>
+                                <input
+                                    id="designer-pattern-size"
+                                    type="number"
+                                    min="0.5"
+                                    max="50"
+                                    step="any"
+                                >
                             </label>
                             <label id="designer-fill-option" class="entry">
                                 <span>"Image sizing"</span>
                                 <select id="designer-fill">
                                     <option value="Fit">"Fit"</option>
                                     <option value="Stretch">"Stretch"</option>
+                                    <option id="designer-cover" value="Cover">"Cover"</option>
                                 </select>
                             </label>
                             <div
@@ -1651,7 +1800,7 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                 <input
                                     id="designer-image-file"
                                     type="file"
-                                    accept="image/png,image/jpeg"
+                                    accept="image/png,image/jpeg,image/gif,image/svg+xml,image/webp,image/bmp,.svg,.bmp"
                                     hidden=""
                                 >
                                 <button
@@ -1662,6 +1811,130 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                     "Clear image"
                                 </button>
                             </div>
+                            <details
+                                id="designer-repeat-option"
+                                class="designer-wide designer-repeat-options"
+                            >
+                                <summary>"Repeat in a grid"</summary>
+                                <div class="designer-fields">
+                                    <label class="entry">
+                                        <span>"Columns"</span>
+                                        <input
+                                            id="designer-repeat-columns"
+                                            type="number"
+                                            min="1"
+                                            max="250"
+                                            value="3"
+                                        >
+                                    </label>
+                                    <label class="entry">
+                                        <span>"Rows"</span>
+                                        <input
+                                            id="designer-repeat-rows"
+                                            type="number"
+                                            min="1"
+                                            max="250"
+                                            value="2"
+                                        >
+                                    </label>
+                                    <label class="entry">
+                                        <span>"Horizontal gap (mm)"</span>
+                                        <input
+                                            id="designer-repeat-x"
+                                            type="number"
+                                            min="0"
+                                            max="1000"
+                                            step="any"
+                                            value="2"
+                                        >
+                                    </label>
+                                    <label class="entry">
+                                        <span>"Vertical gap (mm)"</span>
+                                        <input
+                                            id="designer-repeat-y"
+                                            type="number"
+                                            min="0"
+                                            max="1000"
+                                            step="any"
+                                            value="2"
+                                        >
+                                    </label>
+                                    <button
+                                        id="designer-repeat"
+                                        type="button"
+                                        class="secondary small designer-wide"
+                                    >
+                                        "Create copies"
+                                    </button>
+                                </div>
+                            </details>
+                            <details
+                                id="designer-radial-option"
+                                class="designer-wide designer-repeat-options"
+                            >
+                                <summary>"Repeat around a point"</summary>
+                                <div class="designer-fields">
+                                    <label class="entry">
+                                        <span>"Instances"</span>
+                                        <input
+                                            id="designer-radial-count"
+                                            type="number"
+                                            min="2"
+                                            max="250"
+                                            value="6"
+                                        >
+                                    </label>
+                                    <label class="entry">
+                                        <span>"Sweep (°)"</span>
+                                        <input
+                                            id="designer-radial-sweep"
+                                            type="number"
+                                            min="-360"
+                                            max="360"
+                                            step="any"
+                                            value="360"
+                                        >
+                                    </label>
+                                    <label class="entry">
+                                        <span>"Centre X (mm)"</span>
+                                        <input
+                                            id="designer-radial-x"
+                                            type="number"
+                                            min="-1000"
+                                            max="1000"
+                                            step="any"
+                                        >
+                                    </label>
+                                    <label class="entry">
+                                        <span>"Centre Y (mm)"</span>
+                                        <input
+                                            id="designer-radial-y"
+                                            type="number"
+                                            min="-1000"
+                                            max="1000"
+                                            step="any"
+                                        >
+                                    </label>
+                                    <p class="hint designer-wide">
+                                        "Leave the centre blank to use the middle of the card."
+                                    </p>
+                                    <label class="designer-check designer-wide">
+                                        <input
+                                            id="designer-radial-rotate"
+                                            type="checkbox"
+                                            checked=""
+                                        >
+                                        "Rotate each copy"
+                                    </label>
+                                    <button
+                                        id="designer-radial-repeat"
+                                        type="button"
+                                        class="secondary small designer-wide"
+                                    >
+                                        "Create copies"
+                                    </button>
+                                </div>
+                            </details>
                             <div
                                 id="designer-corners"
                                 class="designer-fields designer-wide"

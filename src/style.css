@@ -492,6 +492,11 @@
       box-shadow: inset 0 0 0 1px rgb(20 115 230 / .75);
     }
     .designer-layer img { display: block; width: 100%; height: 100%; pointer-events: none; }
+    .designer-layer canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+    .designer-layer canvas + img { position: absolute; inset: 0; }
+    .designer-editing canvas { visibility: hidden; }
+    .designer-repeat-options > div { margin-top: 8px; }
+    #designer-fractal-option textarea { width: 100%; font-family: monospace; resize: vertical; }
     .designer-layer-text { margin: 0; line-height: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
     .designer-editing .designer-layer-text { visibility: hidden; }
     .designer-layer-photo {

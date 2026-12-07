@@ -27,7 +27,7 @@ const fn tool(
     }
 }
 
-pub const TOOLS: [Tool; 8] = [
+pub const TOOLS: [Tool; 9] = [
     tool("move", "designer-tool-move", "Move (V)", "v", MOVE),
     tool("text", "designer-tool-text", "Text (T)", "t", TEXT),
     tool(
@@ -59,12 +59,37 @@ pub const TOOLS: [Tool; 8] = [
         "e",
         ELLIPSE,
     ),
+    tool(
+        "fractal",
+        "designer-tool-fractal",
+        "Fractal (F)",
+        "f",
+        FRACTAL,
+    ),
     tool("blank", "designer-tool-blank", "Blank area (B)", "b", BLANK),
 ];
 
 /// Sizes used by the Net2 7.00 Card Designer ribbon and SizeFieldConverter.
 pub const FONT_SIZES: [u8; 17] = [
     6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 36, 48, 72,
+];
+
+pub const SHAPES: [(&str, &str); 6] = [
+    ("Rectangle", "Rectangle"),
+    ("Ellipse", "Ellipse"),
+    ("Triangle", "Triangle"),
+    ("Diamond", "Diamond"),
+    ("Hexagon", "Hexagon"),
+    ("Star", "Star"),
+];
+
+pub const ART_FILLS: [(&str, &str); 6] = [
+    ("", "Solid"),
+    ("linear", "Linear gradient"),
+    ("radial", "Radial gradient"),
+    ("stripes", "Stripes"),
+    ("dots", "Dots"),
+    ("checker", "Checkerboard"),
 ];
 
 /// Alignment controls: (key, button id, title, icon).
@@ -115,6 +140,8 @@ pub const PHOTO: &str =
 pub const IMAGE: &str = "M3 5h18v14H3ZM3 16l5-5 4.5 4.5L16 12l5 5M15.5 8.5h.01";
 pub const RECTANGLE: &str = "M3 6h18v12H3Z";
 pub const ELLIPSE: &str = "M12 5c5 0 9 3.1 9 7s-4 7-9 7-9-3.1-9-7 4-7 9-7Z";
+pub const FRACTAL: &str =
+    "M12 2v20M3.3 7l17.4 10m0-10L3.3 17M8.8 4.7 12 7l3.2-2.3m-6.4 14.6L12 17l3.2 2.3";
 pub const BLANK: &str = "M4 4h16v16H4ZM4 12l8-8M4 20 20 4M12 20l8-8";
 pub const CARD: &str = "M2 5h20v14H2ZM6 15h5";
 pub const UNSUPPORTED: &str = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM9.5 9.5a2.5 2.5 0 0 1 4.9.7c0 1.7-2.4 2.3-2.4 3.8M12 17h.01";

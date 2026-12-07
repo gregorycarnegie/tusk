@@ -9,8 +9,13 @@ pub mod sheet;
 pub mod token;
 pub mod tsql;
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod lsystem;
+
 #[cfg(target_arch = "wasm32")]
 mod batch_client;
+#[cfg(target_arch = "wasm32")]
+mod card_art;
 #[cfg(target_arch = "wasm32")]
 mod card_corners;
 #[cfg(target_arch = "wasm32")]

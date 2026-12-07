@@ -4,8 +4,9 @@ use std::{cell::RefCell, collections::HashMap, fmt::Write, rc::Rc};
 
 use js_sys::{Array, Uint8Array};
 use wasm_bindgen::JsCast;
-use web_sys::{Blob, BlobPropertyBag, Document, Element, Url};
+use web_sys::{Blob, BlobPropertyBag, Document, Element, HtmlImageElement, Url};
 
+use crate::card_art::{self, Shape};
 use crate::card_corners::{Corners, PATCH_NAMES};
 use crate::card_fields::{self, CardField};
 use crate::card_xml;
@@ -15,6 +16,9 @@ pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_LAYERS: u32 = 250;
 
 const PREFIX: &str = "Paxton.Net2.CardDesigner.";
+const PROJECT: &str = "TuskVersion";
+const PROJECT_CORNERS: &str = "TuskCorners";
+const SOURCE_FORMAT: &str = "TuskSourceFormat";
 const BLANK: &str = r#"<CardDocument UnitType="mm"><Images/><DisplayItems>
     <DisplayItem ItemType="Paxton.Net2.CardDesigner.CardItem">
         <Property name="LocationX" value="-42.8"/><Property name="LocationY" value="-26.99"/>
@@ -158,6 +162,18 @@ impl Layer {
         }
     }
 
+    pub fn art(&self, name: &str) -> String {
+        self.0.get_attribute(name).unwrap_or_default()
+    }
+
+    pub fn set_art(&self, name: &str, value: &str) {
+        if value.is_empty() {
+            self.0.remove_attribute(name).unwrap();
+        } else {
+            self.0.set_attribute(name, value).unwrap();
+        }
+    }
+
     pub fn bounds(&self) -> Option<[f64; 4]> {
         let bounds = BOUNDS.map(|name| self.get(name).parse::<f64>().unwrap_or(f64::NAN));
         bounds
@@ -220,16 +236,23 @@ impl Layer {
             && (self.get("ShapeType") == "Ellipse" || self.get("Text") != "Image")
     }
 
+    pub fn is_fractal(&self) -> bool {
+        self.kind() == Kind::Image && self.get("ShapeType") == "Fractal"
+    }
+
     pub fn label(&self) -> String {
         let kind = self.kind();
         let text = self.get("Text");
+        if self.is_fractal() {
+            return "Fractal".into();
+        }
         if self.is_shape() {
-            return if self.get("ShapeType") == "Ellipse" {
-                "Ellipse"
+            let shape = self.get("ShapeType");
+            return if Shape::parse(&shape).is_some() {
+                shape
             } else {
-                "Rectangle"
-            }
-            .into();
+                "Rectangle".into()
+            };
         }
         let name = match (kind, self.live_field()) {
             (Kind::LiveText, Some(field)) => field.label,
@@ -249,28 +272,49 @@ impl Layer {
 }
 
 pub struct PreviewImage {
+    /// SVG blob URLs run scripts in the app's origin if opened directly: only use in `<img>`.
     pub url: String,
+    mime: &'static str,
 }
 
 impl PreviewImage {
     pub fn new(data: &Uint8Array) -> Result<Self, String> {
+        Self::open(data, false)
+    }
+
+    fn open(data: &Uint8Array, artwork: bool) -> Result<Self, String> {
         let bytes = data.to_vec();
+        use imagesize::ImageType;
         let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             "image/png"
         } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
             "image/jpeg"
         } else if bytes.starts_with(b"GIF89a") || bytes.starts_with(b"GIF87a") {
             "image/gif"
+        } else if artwork {
+            match imagesize::image_type(&bytes) {
+                Ok(ImageType::Webp) => "image/webp",
+                Ok(ImageType::Bmp) => "image/bmp",
+                _ if bytes.starts_with(&[0xff, 0xfe])
+                    || bytes.starts_with(&[0xfe, 0xff])
+                    || bytes.starts_with(&[0, b'<'])
+                    || std::str::from_utf8(&bytes).is_ok_and(|s| {
+                        s.trim_start_matches('\u{feff}')
+                            .trim_start()
+                            .starts_with('<')
+                    }) =>
+                {
+                    "image/svg+xml"
+                }
+                _ => return Err("Choose a PNG, JPEG, GIF, SVG, WebP or BMP image.".into()),
+            }
         } else {
             return Err("Use a PNG, JPEG or GIF image.".into());
         };
-        let size =
-            imagesize::blob_size(&bytes).map_err(|_| "Could not read the image dimensions.")?;
-        if size.width.saturating_mul(size.height) > 40_000_000
-            || size.width == 0
-            || size.height == 0
-        {
-            return Err("Use an image no larger than 40 megapixels.".into());
+        if mime != "image/svg+xml" {
+            let size =
+                imagesize::blob_size(&bytes).map_err(|_| "Could not read the image dimensions.")?;
+            Self::check_size(size.width, size.height)?;
         }
         let options = BlobPropertyBag::new();
         options.set_type(mime);
@@ -278,7 +322,44 @@ impl PreviewImage {
             .map_err(|_| "Could not prepare the image.")?;
         let url =
             Url::create_object_url_with_blob(&blob).map_err(|_| "Could not open the image.")?;
-        Ok(Self { url })
+        Ok(Self { url, mime })
+    }
+
+    fn check_size(width: usize, height: usize) -> Result<(), String> {
+        if width == 0 || height == 0 || width.saturating_mul(height) > 40_000_000 {
+            return Err(
+                "Use an image no larger than 40 megapixels with nonzero dimensions.".into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn needs_png(&self) -> bool {
+        !matches!(self.mime, "image/png" | "image/jpeg" | "image/gif")
+    }
+
+    pub async fn artwork(data: &Uint8Array) -> Result<Self, String> {
+        let image = Self::open(data, true)?;
+        image.decode().await?;
+        Ok(image)
+    }
+
+    async fn decode(&self) -> Result<HtmlImageElement, String> {
+        let image = HtmlImageElement::new().map_err(|_| "Could not open the image.")?;
+        // The browser treats SVG in an image element as non-interactive artwork.
+        image.set_src(&self.url);
+        image.decode().await.map_err(
+            |_| "Could not decode the image. Use a self-contained SVG or a valid bitmap.",
+        )?;
+        // Firefox gives an SVG with only a viewBox no intrinsic size.
+        if image.natural_width() == 0 || image.natural_height() == 0 {
+            return Err("This image has no size. Give an SVG a width and height.".into());
+        }
+        Self::check_size(
+            image.natural_width() as usize,
+            image.natural_height() as usize,
+        )?;
+        Ok(image)
     }
 }
 
@@ -324,6 +405,10 @@ impl Template {
         {
             return Err("Choose a Net2 CardDocument template in millimetres.".into());
         }
+        let project = root.get_attribute(PROJECT);
+        if project.as_deref().is_some_and(|version| version != "1") {
+            return Err("This Tusk design uses an unsupported file version.".into());
+        }
         let section = |tag| {
             let mut matches = children(&root).filter(move |node| node.tag_name() == tag);
             matches.next().filter(|_| matches.next().is_none())
@@ -350,12 +435,33 @@ impl Template {
             return Err("The template needs one card background with valid dimensions.".into());
         }
         template.restore_corners();
+        for layer in children(&template.items)
+            .map(Layer)
+            .filter(Layer::is_fractal)
+        {
+            card_art::validate_fractal(card_art::FRACTAL_FIELDS.map(|name| layer.art(name)))
+                .map_err(|error| format!("Invalid fractal in this design. {error}"))?;
+        }
+        if project.is_some() {
+            for layer in children(&template.items).map(Layer) {
+                if let Some(settings) = Corners::from_name(&layer.art(PROJECT_CORNERS))
+                    && layer.supports_corners()
+                {
+                    template.set_corners(&layer, Some(settings));
+                }
+                layer.set_art(PROJECT_CORNERS, "");
+            }
+        }
         for node in children(&template.images).filter(|node| node.tag_name() == "Image") {
             if let Some(id) = node.get_attribute("Id")
                 && let Some(data) = node.text_content()
                 && let Ok(bytes) = Uint8Array::from_base64(&data)
-                && let Ok(image) = PreviewImage::new(&bytes)
+                // Plain Net2 XML keeps other formats untouched, as an unsupported layer.
+                && let Ok(image) = PreviewImage::open(&bytes, project.is_some())
             {
+                if image.needs_png() {
+                    node.set_attribute(SOURCE_FORMAT, image.mime).unwrap();
+                }
                 template
                     .previews
                     .entry(id)
@@ -412,6 +518,28 @@ impl Template {
         self.previews
             .get(&layer.get("ImageId"))
             .map(|image| image.url.as_str())
+    }
+
+    fn needs_png(&self, layer: &Layer) -> bool {
+        if card_art::has_effects(layer) {
+            return true;
+        }
+        let id = layer.get("ImageId");
+        !id.trim().is_empty()
+            && children(&self.images).any(|node| {
+                node.has_attribute(SOURCE_FORMAT)
+                    && node.get_attribute("Id").as_deref() == Some(&id)
+            })
+    }
+
+    /// Net2 export would flatten artwork or drop Tusk-only settings.
+    pub fn loses_tusk_data(&self) -> bool {
+        children(&self.items).map(Layer).any(|layer| {
+            self.needs_png(&layer)
+                || card_art::ATTRIBUTES
+                    .iter()
+                    .any(|name| layer.0.has_attribute(name))
+        })
     }
 
     fn applied_corners(&self, layer: &Layer) -> Option<&LayerCorners> {
@@ -545,12 +673,14 @@ impl Template {
                 || (!layer.get("ImageId").trim().is_empty() && self.image_url(&layer).is_none())
                 || (kind == Kind::Photo && layer.get("LiveField") != "ImageData")
                 || (kind == Kind::LiveText && layer.live_field().is_none())
-                || !matches!(
-                    layer.get("ShapeType").as_str(),
-                    "" | "Rectangle" | "Ellipse"
-                )
+                || (!layer.is_fractal()
+                    && !layer.get("ShapeType").is_empty()
+                    && Shape::parse(&layer.get("ShapeType")).is_none())
                 || !matches!(layer.get("BorderSize").as_str(), "" | "0")
-                || !matches!(layer.get("ImageFill").as_str(), "" | "Fit" | "Stretch")
+                || !matches!(
+                    layer.get("ImageFill").as_str(),
+                    "" | "Fit" | "Stretch" | "Cover"
+                )
                 || !matches!(layer.get("OriginIndex").as_str(), "" | "-1" | "0")
         })
     }
@@ -563,7 +693,12 @@ impl Template {
                     let layer_kind = layer.kind();
                     layer_kind != Kind::Card && (layer_kind == Kind::Blank) == kind
                 })
-                .filter_map(|layer| layer.bounds())
+                .filter_map(|layer| {
+                    Some(card_art::rotated_bounds(
+                        layer.bounds()?,
+                        card_art::rotation(&layer),
+                    ))
+                })
         };
         bounds(true).any(|[x, y, w, h]| {
             bounds(false).any(|[left, top, width, height]| {
@@ -619,6 +754,14 @@ impl Template {
                 if let Some(shape) = shape {
                     layer.set("ShapeType", shape);
                     layer.set("ForeColour", "-4210753");
+                    if layer.is_fractal() {
+                        for (name, value) in card_art::FRACTAL_FIELDS
+                            .into_iter()
+                            .zip(card_art::FRACTAL_DEFAULTS)
+                        {
+                            layer.set_art(name, value);
+                        }
+                    }
                 } else {
                     layer.set("Text", "Image");
                 }
@@ -686,8 +829,13 @@ impl Template {
         }
     }
 
-    pub fn set_image(&mut self, layer: &Layer, data: Uint8Array, name: &str) -> Result<(), String> {
-        let image = PreviewImage::new(&data)?;
+    pub fn set_image(
+        &mut self,
+        layer: &Layer,
+        data: &Uint8Array,
+        image: PreviewImage,
+        name: &str,
+    ) -> Result<(), String> {
         let mut random = [0; 19];
         web_sys::window()
             .unwrap()
@@ -695,7 +843,10 @@ impl Template {
             .and_then(|crypto| crypto.get_random_values_with_u8_array(&mut random))
             .map_err(|_| "Could not create an image ID.")?;
         let id = Self::format_image_id(&random);
-        Self::embed_image(&self.images, &String::from(data.to_base64()), name, &id)?;
+        let element = Self::embed_image(&self.images, &String::from(data.to_base64()), name, &id)?;
+        if image.needs_png() {
+            element.set_attribute(SOURCE_FORMAT, image.mime).unwrap();
+        }
         self.previews.insert(id.clone(), Rc::new(image));
         let old = layer.get("ImageId");
         layer.set("ImageId", &id);
@@ -715,14 +866,14 @@ impl Template {
         id
     }
 
-    fn embed_image(images: &Element, data: &str, name: &str, id: &str) -> Result<(), String> {
+    fn embed_image(images: &Element, data: &str, name: &str, id: &str) -> Result<Element, String> {
         if let Some(image) = children(images).find(|node| {
             node.tag_name() == "Image" && node.get_attribute("Id").as_deref() == Some(id)
         }) {
             if image.get_attribute("Name").as_deref() == Some(name)
                 && image.text_content().as_deref() == Some(data)
             {
-                return Ok(());
+                return Ok(image);
             }
             return Err("Two embedded images have the same Net2 image ID.".into());
         }
@@ -735,30 +886,37 @@ impl Template {
         element.set_attribute("Name", name).unwrap();
         element.set_text_content(Some(data));
         images.append_child(&element).unwrap();
-        Ok(())
+        Ok(element)
     }
 
-    fn export_root(&self) -> Result<Element, String> {
-        let root = self.doc.document_element().unwrap();
-        if self.corners.is_empty() {
-            return Ok(root);
+    fn write(&self) -> Result<Vec<u8>, String> {
+        let bytes = card_xml::write(&self.doc.document_element().unwrap())?;
+        if bytes.len() > MAX_XML_BYTES {
+            return Err("The file would exceed 32 MB. Use smaller images.".into());
         }
+        Ok(bytes)
+    }
+
+    pub fn save_project(&self) -> Result<Vec<u8>, String> {
+        let copy = self.snapshot();
+        copy.doc
+            .document_element()
+            .unwrap()
+            .set_attribute(PROJECT, "1")
+            .unwrap();
+        for entry in &copy.corners {
+            Layer(entry.layer.clone()).set_art(PROJECT_CORNERS, &entry.settings.name());
+        }
+        copy.write()
+    }
+
+    fn append_corner_overlays(&self) -> Result<(), String> {
         let overlays = self.corners.len() * PATCH_NAMES.len();
         if self.len() as usize + overlays > MAX_LAYERS as usize {
             return Err(
                 "This design would export more than 250 layers including corner images.".into(),
             );
         }
-        let copy: Element = root
-            .clone_node_with_deep(true)
-            .map_err(|_| "Could not copy the card for export.")?
-            .unchecked_into();
-        let items = children(&copy)
-            .find(|node| node.tag_name() == "DisplayItems")
-            .unwrap();
-        let images = children(&copy)
-            .find(|node| node.tag_name() == "Images")
-            .unwrap();
         // Work backwards so inserting an overlay never shifts the next layer.
         for index in (1..self.len()).rev() {
             let layer = self.layer(index).unwrap();
@@ -769,7 +927,7 @@ impl Template {
                 .bounds()
                 .ok_or("The corner image needs valid dimensions.")?;
             let name = settings.name();
-            let after = items.children().item(index + 1);
+            let after = self.layer(index + 1);
             for (index, (corner, [x, y, w, h])) in PATCH_NAMES
                 .into_iter()
                 .zip(settings.patches(width, height))
@@ -782,7 +940,7 @@ impl Template {
                 hash.update(name.to_ascii_lowercase().as_bytes());
                 let id = Self::format_image_id(&hash.digest().bytes()[..19]);
                 Self::embed_image(
-                    &images,
+                    &self.images,
                     &String::from(Uint8Array::from(gif.as_slice()).to_base64()),
                     &name,
                     &id,
@@ -796,19 +954,120 @@ impl Template {
                 overlay.set("Locked", "True");
                 overlay.set("ImageId", &id);
                 overlay.set("Text", &name);
-                items
-                    .insert_before(&overlay.0, after.as_ref().map(|node| node.as_ref()))
+                self.items
+                    .insert_before(&overlay.0, after.as_ref().map(|layer| layer.0.as_ref()))
                     .unwrap();
             }
         }
-        Ok(copy)
+        Ok(())
     }
 
-    pub fn export(&self) -> Result<Vec<u8>, String> {
-        let bytes = card_xml::write(&self.export_root()?)?;
-        if bytes.len() > MAX_XML_BYTES {
-            return Err("The exported XML would exceed 32 MB. Use smaller images.".into());
+    async fn flatten(&mut self, layer: &Layer) -> Result<usize, String> {
+        let kind = layer.kind();
+        let [x, y, w, h] = layer
+            .bounds()
+            .ok_or("Artwork needs valid dimensions for Net2 export.")?;
+        let (width, height) = self.dimensions();
+        let bounds = if kind == Kind::Card {
+            [0.0, 0.0, w, h]
+        } else {
+            [x, y, w, h]
+        };
+        let [left, top, w, h] = card_art::rotated_bounds(bounds, card_art::rotation(layer));
+        let (right, bottom) = ((left + w).min(width), (top + h).min(height));
+        let (left, top) = (left.max(0.0), top.max(0.0));
+        let area = [left, top, right - left, bottom - top];
+        let old_id = layer.get("ImageId");
+        if area[2] <= 0.0 || area[3] <= 0.0 {
+            self.set_corners(layer, None);
+            layer.0.remove();
+            self.remove_unused_image(&old_id);
+            return Ok(0);
         }
-        Ok(bytes)
+        let image = if old_id.trim().is_empty() {
+            None
+        } else {
+            Some(
+                self.previews
+                    .get(&old_id)
+                    .ok_or("A source image could not be opened for Net2 export.")?
+                    .decode()
+                    .await?,
+            )
+        };
+        let corners = self.corners(layer);
+        let png = card_art::rasterize(layer, bounds, area, image.as_ref(), corners)?;
+        let name = format!("Tusk artwork · {}", layer.label());
+        let mut hash = sha1_smol::Sha1::from(png.as_bytes());
+        hash.update(name.to_ascii_lowercase().as_bytes());
+        let id = Self::format_image_id(&hash.digest().bytes()[..19]);
+        Self::embed_image(&self.images, &png, &name, &id)?;
+        if kind == Kind::Card {
+            layer.set("ImageId", &id);
+            layer.set("ImageFill", "Stretch");
+        } else {
+            let raster = Layer::new(&self.doc, Kind::Image);
+            raster.image_defaults("Stretch", "0");
+            for (property, value) in BOUNDS.into_iter().zip(area) {
+                raster.set(property, &value.to_string());
+            }
+            raster.set("ForeColour", "-1");
+            raster.set("ImageId", &id);
+            raster.set("Text", &name);
+            for property in ["Transparency", "Locked"] {
+                let value = layer.get(property);
+                if !value.is_empty() {
+                    raster.set(property, &value);
+                }
+            }
+            self.items.replace_child(&raster.0, &layer.0).unwrap();
+        }
+        self.set_corners(layer, None);
+        self.remove_unused_image(&old_id);
+        Ok(png.len())
+    }
+
+    pub async fn export(mut self) -> Result<Vec<u8>, String> {
+        self.doc
+            .document_element()
+            .unwrap()
+            .remove_attribute(PROJECT)
+            .unwrap();
+        let mut png_bytes = 0;
+        for index in (0..self.len()).rev() {
+            let layer = self.layer(index).unwrap();
+            if self.needs_png(&layer) {
+                if !matches!(layer.kind(), Kind::Card | Kind::Image | Kind::Text) {
+                    return Err(
+                        "A source image is used by a layer that Net2 export cannot convert.".into(),
+                    );
+                }
+                png_bytes += self.flatten(&layer).await?;
+                if png_bytes > MAX_XML_BYTES / 2 {
+                    return Err("The exported XML would exceed 32 MB. Use smaller images.".into());
+                }
+            }
+            for name in card_art::ATTRIBUTES
+                .into_iter()
+                .chain(card_art::FRACTAL_FIELDS)
+                .chain([PROJECT_CORNERS])
+            {
+                layer.set_art(name, "");
+            }
+        }
+        let source_ids: Vec<_> = children(&self.images)
+            .filter(|node| node.has_attribute(SOURCE_FORMAT))
+            .filter_map(|node| node.get_attribute("Id"))
+            .collect();
+        for id in source_ids {
+            self.remove_unused_image(&id);
+        }
+        if children(&self.images).any(|node| node.has_attribute(SOURCE_FORMAT)) {
+            return Err(
+                "A source image is still used by a layer that Net2 export cannot convert.".into(),
+            );
+        }
+        self.append_corner_overlays()?;
+        self.write()
     }
 }
