@@ -1686,7 +1686,10 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                 >
                                     "Apply L-system"
                                 </button>
-                                <label id="designer-fractal-fill-option" class="entry designer-wide">
+                                <label
+                                    id="designer-fractal-fill-option"
+                                    class="entry designer-wide"
+                                >
                                     <span>"Fill enclosed area"</span>
                                     <select id="designer-fractal-fill">
                                         for (value, label) in tusk::card_tools::FILL_RULES {
@@ -1765,7 +1768,9 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                 </select>
                             </label>
                             <label id="designer-secondary-color-option" class="entry">
-                                <span id="designer-secondary-color-label">"Second colour"</span>
+                                <span id="designer-secondary-color-label">
+                                    "Second colour"
+                                </span>
                                 <input
                                     id="designer-secondary-color"
                                     type="color"
