@@ -1618,7 +1618,11 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                             </label>
                             <label id="designer-outline-color-option" class="entry">
                                 <span>"Outline colour"</span>
-                                <input id="designer-outline-color" type="color" value="#000000">
+                                <input
+                                    id="designer-outline-color"
+                                    type="color"
+                                    value="#000000"
+                                >
                             </label>
                             <div
                                 id="designer-fractal-option"
