@@ -2,7 +2,10 @@
 use std::cell::RefCell;
 
 use wasm_bindgen::JsCast;
-use web_sys::{CanvasRenderingContext2d as Context, HtmlCanvasElement, HtmlImageElement, Path2d};
+use web_sys::{
+    CanvasRenderingContext2d as Context, CanvasWindingRule, HtmlCanvasElement, HtmlImageElement,
+    Path2d,
+};
 
 use crate::card_corners::Corners;
 use crate::card_design::{Kind, Layer};
@@ -15,7 +18,10 @@ pub const FILL: &str = "TuskFill";
 pub const SECONDARY: &str = "TuskSecondaryColour";
 pub const DIRECTION: &str = "TuskGradientAngle";
 pub const TILE: &str = "TuskPatternSize";
-pub const ATTRIBUTES: [&str; 7] = [ANGLE, CLIP, INSET, FILL, SECONDARY, DIRECTION, TILE];
+pub const FILL_RULE: &str = "TuskFillRule";
+pub const ATTRIBUTES: [&str; 8] = [
+    ANGLE, CLIP, INSET, FILL, SECONDARY, DIRECTION, TILE, FILL_RULE,
+];
 pub const FRACTAL_FIELDS: [&str; 6] = [
     "TuskAxiom",
     "TuskRules",
@@ -24,9 +30,11 @@ pub const FRACTAL_FIELDS: [&str; 6] = [
     "TuskIterations",
     "TuskStrokeWidth",
 ];
-pub const FRACTAL_DEFAULTS: [&str; 6] = ["F--F--F", "F=F+F--F+F", "FG", "60", "3", "0.25"];
+pub const FRACTAL_DEFAULTS: [&str; 6] = ["F--F--F", "F=F+F--F+F", "F", "60", "3", "0.25"];
 
 const DRAW_ERROR: &str = "Could not render the card artwork.";
+/// Long side of exported images: a whole card at 300 dpi, which keeps LZW TIFFs well under 32 MB.
+pub const MAX_EXPORT_PIXELS: f64 = 1200.0;
 
 struct FractalPath {
     source: [String; 6],
@@ -34,6 +42,7 @@ struct FractalPath {
     min: [f64; 2],
     max: [f64; 2],
     width: f64,
+    closed: bool,
 }
 
 thread_local! {
@@ -73,6 +82,7 @@ fn with_fractal<T>(
             min: drawing.min,
             max: drawing.max,
             width,
+            closed: drawing.closed,
         });
         Ok(use_path(fractal))
     })
@@ -82,6 +92,22 @@ pub fn validate_fractal(source: [String; 6]) -> Result<(), String> {
     with_fractal(source, |_| ())
 }
 
+/// Whether this fractal's path is closed, so it can take a fill.
+pub fn fractal_encloses(layer: &Layer) -> bool {
+    with_fractal(FRACTAL_FIELDS.map(|name| layer.art(name)), |fractal| {
+        fractal.closed
+    })
+    .unwrap_or(false)
+}
+
+fn fill_rule(layer: &Layer) -> Option<CanvasWindingRule> {
+    match layer.art(FILL_RULE).as_str() {
+        "evenodd" => Some(CanvasWindingRule::Evenodd),
+        "nonzero" => Some(CanvasWindingRule::Nonzero),
+        _ => None,
+    }
+}
+
 fn paint_fractal(ctx: &Context, layer: &Layer, w: f64, h: f64) -> Result<(), &'static str> {
     with_fractal(FRACTAL_FIELDS.map(|name| layer.art(name)), |fractal| {
         let [x, y] = fractal.min;
@@ -89,11 +115,29 @@ fn paint_fractal(ctx: &Context, layer: &Layer, w: f64, h: f64) -> Result<(), &'s
         let (span_x, span_y) = (right - x, bottom - y);
         let stroke = fractal.width.min(w.min(h) / 2.0);
         let scale = ((w - stroke) / span_x).min((h - stroke) / span_y);
-        ctx.translate(
+        let (dx, dy) = (
             (w - scale * span_x) / 2.0 - x * scale,
             (h - scale * span_y) / 2.0 - y * scale,
-        )
-        .map_err(|_| DRAW_ERROR)?;
+        );
+        if let Some(rule) = fill_rule(layer).filter(|_| fractal.closed) {
+            ctx.save();
+            ctx.translate(dx, dy).map_err(|_| DRAW_ERROR)?;
+            ctx.scale(scale, scale).map_err(|_| DRAW_ERROR)?;
+            ctx.clip_with_path_2d_and_winding(&fractal.path, rule);
+            // The clip stays put while the fill goes back to layer millimetres.
+            ctx.scale(1.0 / scale, 1.0 / scale)
+                .map_err(|_| DRAW_ERROR)?;
+            ctx.translate(-dx, -dy).map_err(|_| DRAW_ERROR)?;
+            match Fill::of(layer) {
+                Fill::Solid => {
+                    ctx.set_fill_style_str(&colour(argb(&layer.art(SECONDARY), 0xff2070b0)));
+                    ctx.fill_rect(0.0, 0.0, w, h);
+                }
+                fill => fill.paint(ctx, layer, w, h)?,
+            }
+            ctx.restore();
+        }
+        ctx.translate(dx, dy).map_err(|_| DRAW_ERROR)?;
         ctx.scale(scale, scale).map_err(|_| DRAW_ERROR)?;
         ctx.set_line_width(stroke / scale);
         ctx.set_line_cap("round");
@@ -545,13 +589,13 @@ pub fn rasterize(
     area: [f64; 4],
     image: Option<&HtmlImageElement>,
     corners: Option<Corners>,
-) -> Result<String, &'static str> {
+) -> Result<Pixels, &'static str> {
     let [left, top, width, height] = area;
     let [x, y, w, h] = bounds;
     let (canvas, ctx) = scaled_canvas(
         width,
         height,
-        (600.0 / 25.4_f64).min(2400.0 / width.max(height)),
+        (300.0 / 25.4_f64).min(MAX_EXPORT_PIXELS / width.max(height)),
     )?;
     ctx.translate(x + w / 2.0 - left, y + h / 2.0 - top)
         .map_err(|_| DRAW_ERROR)?;
@@ -559,12 +603,43 @@ pub fn rasterize(
         .map_err(|_| DRAW_ERROR)?;
     ctx.translate(-w / 2.0, -h / 2.0).map_err(|_| DRAW_ERROR)?;
     paint(&ctx, layer, w, h, image, corners)?;
+    pixels(&canvas, &ctx)
+}
+
+/// An image's straight-alpha RGBA pixels, scaled down to at most `max` pixels on its long side.
+pub fn image_pixels(image: &HtmlImageElement, max: f64) -> Result<Pixels, &'static str> {
+    let (w, h) = (
+        f64::from(image.natural_width()),
+        f64::from(image.natural_height()),
+    );
+    let (canvas, ctx) = scaled_canvas(w, h, (max / w.max(h)).min(1.0))?;
+    ctx.draw_image_with_html_image_element_and_dw_and_dh(image, 0.0, 0.0, w, h)
+        .map_err(|_| DRAW_ERROR)?;
+    pixels(&canvas, &ctx)
+}
+
+/// A PNG data URL showing straight-alpha RGBA pixels, for images the browser cannot open.
+pub fn png_url(width: u32, height: u32, rgba: &[u8]) -> Result<String, &'static str> {
+    let (canvas, ctx) = canvas(width, height)?;
+    let data = web_sys::ImageData::new_with_u8_clamped_array_and_sh(
+        wasm_bindgen::Clamped(rgba),
+        width,
+        height,
+    )
+    .map_err(|_| DRAW_ERROR)?;
+    ctx.put_image_data(&data, 0, 0).map_err(|_| DRAW_ERROR)?;
     canvas
         .to_data_url_with_type("image/png")
-        .ok()
-        .and_then(|data| {
-            data.strip_prefix("data:image/png;base64,")
-                .map(str::to_owned)
-        })
-        .ok_or(DRAW_ERROR)
+        .map_err(|_| DRAW_ERROR)
+}
+
+/// Width, height and straight-alpha RGBA rows.
+pub type Pixels = (u32, u32, Vec<u8>);
+
+fn pixels(canvas: &HtmlCanvasElement, ctx: &Context) -> Result<Pixels, &'static str> {
+    let (w, h) = (canvas.width(), canvas.height());
+    let data = ctx
+        .get_image_data(0, 0, w as i32, h as i32)
+        .map_err(|_| DRAW_ERROR)?;
+    Ok((w, h, data.data().0))
 }

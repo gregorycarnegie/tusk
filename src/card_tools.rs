@@ -83,6 +83,48 @@ pub const SHAPES: [(&str, &str); 6] = [
     ("Star", "Star"),
 ];
 
+/// L-system recipes: (name, [axiom, rules, drawing letters, turn angle, iterations]).
+pub const FRACTAL_RECIPES: [(&str, [&str; 5]); 10] = [
+    ("Koch snowflake", ["F--F--F", "F=F+F--F+F", "F", "60", "3"]),
+    (
+        "Quadratic Koch island",
+        ["F+F+F+F", "F=F+F-F-FF+F+F-F", "F", "90", "2"],
+    ),
+    (
+        "Sierpinski triangle",
+        ["F-G-G", "F=F-G+F+G-F\nG=GG", "FG", "120", "4"],
+    ),
+    (
+        "Sierpinski arrowhead",
+        ["A", "A=B-A-B\nB=A+B+A", "AB", "60", "6"],
+    ),
+    ("Dragon curve", ["FX", "X=X+YF+\nY=-FX-Y", "F", "90", "10"]),
+    ("Lévy C curve", ["F", "F=+F--F+", "F", "45", "10"]),
+    (
+        "Hilbert curve",
+        ["A", "A=+BF-AFA-FB+\nB=-AF+BFB+FA-", "F", "90", "5"],
+    ),
+    (
+        "Gosper curve",
+        ["A", "A=A-B--B+A++AA+B-\nB=+A-BB--B-A++A+B", "AB", "60", "3"],
+    ),
+    (
+        "Fractal plant",
+        ["++++X", "X=F+[[X]-X]-F[-FX]+X\nF=FF", "F", "22.5", "5"],
+    ),
+    (
+        "Bush",
+        ["++++F", "F=FF+[+F-F-F]-[-F+F+F]", "F", "22.5", "4"],
+    ),
+];
+
+/// How a closed L-system fills: Tusk value and label.
+pub const FILL_RULES: [(&str, &str); 3] = [
+    ("", "None"),
+    ("evenodd", "Even-odd (leaves holes)"),
+    ("nonzero", "Non-zero (solid)"),
+];
+
 pub const ART_FILLS: [(&str, &str); 6] = [
     ("", "Solid"),
     ("linear", "Linear gradient"),

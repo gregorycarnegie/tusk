@@ -10,6 +10,7 @@ use crate::card_art::{self, Shape};
 use crate::card_corners::{Corners, PATCH_NAMES};
 use crate::card_fields::{self, CardField};
 use crate::card_xml;
+use crate::net2_image;
 
 pub const MAX_XML_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
@@ -284,6 +285,15 @@ impl PreviewImage {
 
     fn open(data: &Uint8Array, artwork: bool) -> Result<Self, String> {
         let bytes = data.to_vec();
+        // Tusk's Net2 exports hold TIFFs, which browsers cannot show: preview them as PNG.
+        if let Some((width, height, rgba)) = net2_image::decode_tiff(&bytes) {
+            Self::check_size(width as usize, height as usize)?;
+            let url = card_art::png_url(width, height, &rgba)?;
+            return Ok(Self {
+                url,
+                mime: "image/tiff",
+            });
+        }
         use imagesize::ImageType;
         let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             "image/png"
@@ -335,7 +345,10 @@ impl PreviewImage {
     }
 
     fn needs_png(&self) -> bool {
-        !matches!(self.mime, "image/png" | "image/jpeg" | "image/gif")
+        !matches!(
+            self.mime,
+            "image/png" | "image/jpeg" | "image/gif" | "image/tiff"
+        )
     }
 
     pub async fn artwork(data: &Uint8Array) -> Result<Self, String> {
@@ -935,10 +948,7 @@ impl Template {
             {
                 let name = format!("{name} {corner}");
                 let gif = settings.gif(index);
-                // Net2 discards the XML image ID and hashes the re-saved image and lowercase name.
-                let mut hash = sha1_smol::Sha1::from(&gif);
-                hash.update(name.to_ascii_lowercase().as_bytes());
-                let id = Self::format_image_id(&hash.digest().bytes()[..19]);
+                let id = net2_image::image_id(&gif, &name);
                 Self::embed_image(
                     &self.images,
                     &String::from(Uint8Array::from(gif.as_slice()).to_base64()),
@@ -996,12 +1006,12 @@ impl Template {
             )
         };
         let corners = self.corners(layer);
-        let png = card_art::rasterize(layer, bounds, area, image.as_ref(), corners)?;
-        let name = format!("Tusk artwork · {}", layer.label());
-        let mut hash = sha1_smol::Sha1::from(png.as_bytes());
-        hash.update(name.to_ascii_lowercase().as_bytes());
-        let id = Self::format_image_id(&hash.digest().bytes()[..19]);
-        Self::embed_image(&self.images, &png, &name, &id)?;
+        let (pixel_width, pixel_height, rgba) =
+            card_art::rasterize(layer, bounds, area, image.as_ref(), corners)?;
+        let tiff = net2_image::tiff(pixel_width, pixel_height, &rgba);
+        let name = net2_image::ascii_name(&format!("Tusk artwork {}", layer.label()));
+        let id = net2_image::image_id(&tiff, &name);
+        Self::embed_image(&self.images, &Self::base64(&tiff), &name, &id)?;
         if kind == Kind::Card {
             layer.set("ImageId", &id);
             layer.set("ImageFill", "Stretch");
@@ -1024,7 +1034,52 @@ impl Template {
         }
         self.set_corners(layer, None);
         self.remove_unused_image(&old_id);
-        Ok(png.len())
+        Ok(tiff.len())
+    }
+
+    fn base64(bytes: &[u8]) -> String {
+        Uint8Array::from(bytes).to_base64().into()
+    }
+
+    /// Re-encode images Tusk added as TIFFs whose IDs survive Net2 import. Images that
+    /// already carry Net2's ID for their bytes, as in Net2's own templates, stay as they are.
+    async fn convert_images(&mut self) -> Result<usize, String> {
+        let mut bytes = 0;
+        let nodes: Vec<Element> = children(&self.images)
+            .filter(|node| node.tag_name() == "Image")
+            .collect();
+        for node in nodes {
+            let (Some(old_id), Some(data)) = (node.get_attribute("Id"), node.text_content()) else {
+                continue;
+            };
+            let name = node.get_attribute("Name").unwrap_or_default();
+            let Some(preview) = self.previews.get(&old_id).cloned() else {
+                continue;
+            };
+            if Uint8Array::from_base64(&data)
+                .is_ok_and(|file| net2_image::image_id(&file.to_vec(), &name) == old_id)
+            {
+                continue;
+            }
+            let (width, height, rgba) =
+                card_art::image_pixels(&preview.decode().await?, card_art::MAX_EXPORT_PIXELS)?;
+            let tiff = net2_image::tiff(width, height, &rgba);
+            let name = net2_image::ascii_name(&name);
+            let id = net2_image::image_id(&tiff, &name);
+            let properties = self.doc.get_elements_by_tag_name("Property");
+            for property in (0..properties.length()).filter_map(|i| properties.item(i)) {
+                if property.get_attribute("name").as_deref() == Some("ImageId")
+                    && property.get_attribute("value").as_deref() == Some(&old_id)
+                {
+                    property.set_attribute("value", &id).unwrap();
+                }
+            }
+            node.remove();
+            // Identical images under one name share an ID, and so one element.
+            Self::embed_image(&self.images, &Self::base64(&tiff), &name, &id)?;
+            bytes += tiff.len();
+        }
+        Ok(bytes)
     }
 
     pub async fn export(mut self) -> Result<Vec<u8>, String> {
@@ -1033,7 +1088,7 @@ impl Template {
             .unwrap()
             .remove_attribute(PROJECT)
             .unwrap();
-        let mut png_bytes = 0;
+        let mut image_bytes = 0;
         for index in (0..self.len()).rev() {
             let layer = self.layer(index).unwrap();
             if self.needs_png(&layer) {
@@ -1042,8 +1097,8 @@ impl Template {
                         "A source image is used by a layer that Net2 export cannot convert.".into(),
                     );
                 }
-                png_bytes += self.flatten(&layer).await?;
-                if png_bytes > MAX_XML_BYTES / 2 {
+                image_bytes += self.flatten(&layer).await?;
+                if image_bytes > MAX_XML_BYTES / 2 {
                     return Err("The exported XML would exceed 32 MB. Use smaller images.".into());
                 }
             }
@@ -1066,6 +1121,9 @@ impl Template {
             return Err(
                 "A source image is still used by a layer that Net2 export cannot convert.".into(),
             );
+        }
+        if image_bytes + self.convert_images().await? > MAX_XML_BYTES / 2 {
+            return Err("The exported XML would exceed 32 MB. Use smaller images.".into());
         }
         self.append_corner_overlays()?;
         self.write()

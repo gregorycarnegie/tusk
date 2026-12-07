@@ -1038,14 +1038,38 @@ impl Editor {
                 }
             }
             disabled("designer-fractal-apply", locked);
+            let current = card_art::FRACTAL_FIELDS.map(|name| layer.art(name));
+            let recipe = card_tools::FRACTAL_RECIPES
+                .iter()
+                .find(|(_, fields)| fields.iter().zip(&current).all(|(a, b)| a == b))
+                .map_or("", |(name, _)| name);
+            let picker = select("designer-fractal-recipe");
+            picker.set_value(recipe);
+            picker.set_disabled(locked);
+            element("designer-fractal-fill-option").set_hidden(!card_art::fractal_encloses(&layer));
+            let fill = select("designer-fractal-fill");
+            fill.set_value(&layer.art(card_art::FILL_RULE));
+            fill.set_disabled(locked);
         }
     }
 
     fn render_art_controls(&self, layer: &Layer, locked: bool) {
         let transform = card_art::can_transform(layer);
         let has_clip = card_art::clip(layer).is_some();
-        let can_fill = layer.kind() == Kind::Card || (layer.is_shape() && !layer.is_fractal());
+        let fractal_fill = layer.is_fractal()
+            && !layer.art(card_art::FILL_RULE).is_empty()
+            && card_art::fractal_encloses(layer);
+        let can_fill =
+            layer.kind() == Kind::Card || (layer.is_shape() && !layer.is_fractal()) || fractal_fill;
         let fill = Fill::of(layer);
+        // A solid fractal fill uses this colour; the stroke keeps the main colour.
+        element("designer-secondary-color-label").set_text_content(Some(
+            if fractal_fill && fill == Fill::Solid {
+                "Fill colour"
+            } else {
+                "Second colour"
+            },
+        ));
         let can_repeat = self.selection.active != 0 && layer.bounds().is_some() && !locked;
         for (id, visible) in [
             ("designer-rotation-option", transform),
@@ -1054,7 +1078,7 @@ impl Editor {
             ("designer-art-fill-option", can_fill),
             (
                 "designer-secondary-color-option",
-                can_fill && fill != Fill::Solid,
+                can_fill && (fill != Fill::Solid || fractal_fill),
             ),
             (
                 "designer-gradient-direction-option",
@@ -2652,6 +2676,24 @@ pub fn setup() {
     on_click("designer-fractal-apply", || {
         edit(Editor::update_fractal);
     });
+    on_change("designer-fractal-recipe", || {
+        let name = select("designer-fractal-recipe").value();
+        let Some((_, fields)) = card_tools::FRACTAL_RECIPES
+            .iter()
+            .find(|(recipe, _)| *recipe == name)
+        else {
+            return;
+        };
+        // The stroke width is the sixth input, so a recipe keeps it.
+        for (id, value) in FRACTAL_INPUTS.into_iter().zip(fields) {
+            if id == "designer-fractal-rules" {
+                fractal_rules().set_value(value);
+            } else {
+                input(id).set_value(value);
+            }
+        }
+        edit(Editor::update_fractal);
+    });
     on_click("designer-forward", || {
         edit(|editor| editor.arrange(editor.selection.active + 1));
     });
@@ -2918,6 +2960,7 @@ pub fn setup() {
     for (id, property) in [
         ("designer-clip", card_art::CLIP),
         ("designer-art-fill", card_art::FILL),
+        ("designer-fractal-fill", card_art::FILL_RULE),
     ] {
         on_change(id, move || {
             edit(|editor| editor.update_art(property, &select(id).value()));

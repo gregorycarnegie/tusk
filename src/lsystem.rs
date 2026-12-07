@@ -16,6 +16,33 @@ pub struct Drawing {
     pub commands: Vec<Command>,
     pub min: [f64; 2],
     pub max: [f64; 2],
+    /// Every drawn stretch ends where it began and together they enclose some area.
+    pub closed: bool,
+}
+
+/// Each drawn stretch must return to its start; the shoelace sum rules out paths that only retrace.
+fn encloses(commands: &[Command], span: f64) -> bool {
+    let tolerance = 1e-6 * span.max(1.0);
+    let (mut start, mut last, mut area, mut total) = ([0.0; 2], [0.0; 2], 0.0, 0.0);
+    let mut drawn = false;
+    for command in commands.iter().chain([&Command::Move([f64::NAN; 2])]) {
+        match *command {
+            Command::Line(next) => {
+                area += last[0] * next[1] - next[0] * last[1];
+                (last, drawn) = (next, true);
+            }
+            Command::Move(next) => {
+                if drawn {
+                    if (last[0] - start[0]).hypot(last[1] - start[1]) > tolerance {
+                        return false;
+                    }
+                    total += f64::abs(area) / 2.0;
+                }
+                (start, last, area, drawn) = (next, next, 0.0, false);
+            }
+        }
+    }
+    total > 1e-6
 }
 
 fn symbols(text: &str) -> Result<Vec<u8>, String> {
@@ -148,7 +175,13 @@ pub fn draw(
     if !min[0].is_finite() {
         return Err("The expanded L-system has no strokes. Check its drawing letters.".into());
     }
-    Ok(Drawing { commands, min, max })
+    let closed = encloses(&commands, (max[0] - min[0]).max(max[1] - min[1]));
+    Ok(Drawing {
+        commands,
+        min,
+        max,
+        closed,
+    })
 }
 
 #[cfg(test)]
@@ -175,6 +208,42 @@ mod tests {
         assert_eq!(end, &Command::Line([3.0, 0.0]));
         assert_eq!(shape.min, [0.0, -1.0]);
         assert_eq!(shape.max, [3.0, 0.0]);
+    }
+
+    #[test]
+    fn detects_paths_that_enclose_an_area() {
+        assert!(draw("F+F+F+F", "", "F", 90.0, 0).unwrap().closed);
+        // Open, retraced, and broken by a move.
+        assert!(!draw("F+F+F", "", "F", 90.0, 0).unwrap().closed);
+        assert!(!draw("F|F", "", "F", 90.0, 0).unwrap().closed);
+        assert!(!draw("F+F+fF+F", "", "F", 90.0, 0).unwrap().closed);
+    }
+
+    #[test]
+    fn recipes_draw_within_limits_and_only_closed_ones_can_fill() {
+        let closed: Vec<_> = crate::card_tools::FRACTAL_RECIPES
+            .iter()
+            .filter(|(name, [axiom, rules, letters, angle, depth])| {
+                draw(
+                    axiom,
+                    rules,
+                    letters,
+                    angle.parse().unwrap(),
+                    depth.parse().unwrap(),
+                )
+                .unwrap_or_else(|error| panic!("{name}: {error}"))
+                .closed
+            })
+            .map(|(name, _)| *name)
+            .collect();
+        assert_eq!(
+            closed,
+            [
+                "Koch snowflake",
+                "Quadratic Koch island",
+                "Sierpinski triangle"
+            ]
+        );
     }
 
     #[test]

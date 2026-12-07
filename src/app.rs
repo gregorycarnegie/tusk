@@ -1612,6 +1612,15 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                 hidden=""
                             >
                                 <label class="entry designer-wide">
+                                    <span>"Recipe"</span>
+                                    <select id="designer-fractal-recipe">
+                                        <option value="">"Custom"</option>
+                                        for (name, _) in tusk::card_tools::FRACTAL_RECIPES {
+                                            <option value=(name)>(name)</option>
+                                        }
+                                    </select>
+                                </label>
+                                <label class="entry designer-wide">
                                     <span>"Axiom"</span>
                                     <input
                                         id="designer-fractal-axiom"
@@ -1677,6 +1686,14 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                 >
                                     "Apply L-system"
                                 </button>
+                                <label id="designer-fractal-fill-option" class="entry designer-wide">
+                                    <span>"Fill enclosed area"</span>
+                                    <select id="designer-fractal-fill">
+                                        for (value, label) in tusk::card_tools::FILL_RULES {
+                                            <option value=(value)>(label)</option>
+                                        }
+                                    </select>
+                                </label>
                             </div>
                             <label
                                 id="designer-background-option"
@@ -1748,7 +1765,7 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                 </select>
                             </label>
                             <label id="designer-secondary-color-option" class="entry">
-                                <span>"Second colour"</span>
+                                <span id="designer-secondary-color-label">"Second colour"</span>
                                 <input
                                     id="designer-secondary-color"
                                     type="color"

@@ -29,8 +29,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   layers. Type into text layers on the card, nudge with the arrow keys,
   Alt-drag to copy, align to the card, zoom, and restack or lock layers from
   the Layers panel. Shortcuts follow Photoshop: V, T, Ctrl+J, Ctrl+[ and ].
+- Pick an L-system fractal from ten recipes, and fill the enclosed area of
+  closed ones such as the Koch snowflake with any fill style.
 
 ### Fixed
+
+- Flattened artwork and uploaded images no longer show a red X in Net2. Net2
+  re-saves imported images and rehashes their IDs, so Tusk now exports them as
+  TIFFs that Windows re-saves byte for byte, at up to 300 dpi and 1200 px.
 
 - Card Designer accepts Net2 templates with document type declaration syntax
   inside comments or CDATA while still rejecting actual declarations.

@@ -32,6 +32,55 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+
+def net2_id(file: bytes, name: str) -> str:
+    """The ID Net2 gives an image on import: SHA-1 of the file and the ASCII lowercase name."""
+    digest = hashlib.sha1(file + name.lower().encode('ascii')).hexdigest().upper()[:38]
+    return '-'.join([digest[:8], digest[8:16], digest[16:24], digest[24:32], digest[32:]])
+
+
+def tiff_pixels(data: str):
+    """Width, height and RGBA rows of a one-strip LZW TIFF from a Net2 export."""
+    tiff = base64.b64decode(data)
+    assert tiff[:4] == b'II*\0', 'Not a little-endian TIFF'
+    ifd = int.from_bytes(tiff[4:8], 'little')
+    tags = {}
+    for i in range(int.from_bytes(tiff[ifd:ifd + 2], 'little')):
+        entry = tiff[ifd + 2 + 12 * i:ifd + 14 + 12 * i]
+        tags[int.from_bytes(entry[:2], 'little')] = int.from_bytes(entry[8:12], 'little') & (
+            0xffff if entry[2:4] == b'\3\0' else 0xffffffff)
+    assert (tags[259], tags[317], tags[338]) == (5, 2, 2), 'Expected LZW, predictor 2, alpha'
+    width, height = tags[256], tags[257]
+    strip = tiff[tags[273]:tags[273] + tags[279]]
+    bits, pos, size, table, prev, out = int.from_bytes(strip, 'big'), 0, 9, [], -1, bytearray()
+    while True:
+        code = bits >> (len(strip) * 8 - pos - size) & ((1 << size) - 1)
+        pos += size
+        if code == 256:
+            table, size, prev = [bytes([i]) for i in range(256)] + [b'', b''], 9, -1
+            continue
+        if code == 257:
+            break
+        entry = table[code] if code < len(table) else table[prev] + table[prev][:1]
+        if prev >= 0:
+            table.append(table[prev] + entry[:1])
+        out += entry
+        prev = code
+        if len(table) + 1 == 1 << size and size < 12:
+            size += 1
+    row = width * 4
+    for start in range(0, height * row, row):
+        for i in range(start + 4, start + row):
+            out[i] = (out[i] + out[i - 4]) & 255
+    return width, height, bytes(out)
+
+
+def tiff_at(data: str, points):
+    """RGBA at fractional (x, y) points of an exported TIFF."""
+    width, height, rgba = tiff_pixels(data)
+    spots = [(int(x * width), int(y * height)) for x, y in points]
+    return [list(rgba[(y * width + x) * 4:(y * width + x) * 4 + 4]) for x, y in spots]
+
 # The reader, its permission prompt and the clipboard. `reader.card` puts a
 # card on the reader or lifts it; `reader.uid` swaps in another card. Errors
 # the page throws collect in `errors`. `$` is document.getElementById.
@@ -1468,7 +1517,10 @@ def designing_a_net2_card(b: Browser):
     assert abs(float(properties[3]['Height']) - 12) < .001
     asset = root.find('./Images/Image')
     assert asset is not None, 'Exported badge is missing its image'
-    assert asset.attrib['Id'] == properties[4]['ImageId'] and asset.text == png
+    # Net2 rehashes imported images, so the PNG goes out as a TIFF that keeps its ID.
+    assert asset.attrib['Id'] == properties[4]['ImageId']
+    assert asset.attrib['Id'] == net2_id(base64.b64decode(asset.text), asset.attrib['Name'])
+    assert tiff_pixels(asset.text) == (1, 1, bytes([255] * 4))
     assert 'Sample only' not in raw.decode('utf-16')
     b.click('designer-new')
     b.wait("$('designer-layers').children.length === 1")
@@ -1477,6 +1529,8 @@ def designing_a_net2_card(b: Browser):
     encoded = json.dumps(base64.b64encode(big_endian).decode())
     b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "reopened.xml"]]')
     b.wait_contains('designer-art', title)
+    # The exported TIFF logo previews again.
+    b.wait("$('designer-art').querySelector('img')?.naturalWidth === 1")
     assert background(2) == 'rgba(40, 60, 80, 0)' and background(3) == 'rgb(229, 192, 139)'
     b.click('designer-layer-2')
     assert b.js(f"return {picker}.value") == '22'
@@ -1692,19 +1746,7 @@ def exporting_editable_card_artwork(b: Browser):
         for field, value in zip(['x', 'y', 'width', 'height'], [x, y, w, h]):
             change(f'designer-{field}', str(value))
 
-    def pixels(data, points):
-        return b.js(f"""return (async () => {{
-            const image = new Image();
-            image.src = 'data:image/png;base64,' + {json.dumps(data)};
-            await image.decode();
-            const canvas = document.createElement('canvas');
-            canvas.width = image.naturalWidth;
-            canvas.height = image.naturalHeight;
-            const ctx = canvas.getContext('2d');
-            ctx.drawImage(image, 0, 0);
-            return {json.dumps(points)}.map(([x, y]) => [...ctx.getImageData(
-                x * canvas.width, y * canvas.height, 1, 1).data]);
-        }})()""")
+    pixels = tiff_at
 
     b.click('designer-tab', 'designer-new')
     b.wait("$('designer-layers').children.length === 1")
@@ -1785,8 +1827,11 @@ def exporting_editable_card_artwork(b: Browser):
     assert svg_bounds == [42, 2, 12, 24], svg_bounds
     assert fields[-2]['LiveField'] == 'FirstInitial, SecondInitial, FirstName, MiddleName, Surname'
     assert fields[-1]['LiveField'] == 'ImageData'
-    images = {image.get('Id'): image.text for image in result.findall('./Images/Image')}
-    assert len(images) == 5 and all(data.startswith('iVBORw0KGgo') for data in images.values())
+    nodes = result.findall('./Images/Image')
+    images = {image.get('Id'): image.text for image in nodes}
+    assert len(images) == 5
+    assert all(image.get('Id') == net2_id(base64.b64decode(image.text), image.get('Name'))
+               for image in nodes)
     assert pixels(images[fields[0]['ImageId']], [[.01, .01], [.03, .01]]) == [
         [32, 112, 176, 255], [255, 255, 255, 255],
     ]
@@ -1882,19 +1927,36 @@ def designing_fractals_and_radial_repeats(b: Browser):
         (45, 15), (35, 25), (25, 15), (35, 5),
     ]
     images = {node.get('Id'): node.text for node in model.findall('./Images/Image')}
-    png = images[fields[0]['ImageId']]
-    assert png.startswith('iVBORw0KGgo')
-    assert b.js(f"""return (async () => {{
-        const image = new Image();
-        image.src = 'data:image/png;base64,' + {json.dumps(png)};
-        await image.decode();
-        const canvas = document.createElement('canvas');
-        canvas.width = image.naturalWidth;
-        canvas.height = image.naturalHeight;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(image, 0, 0);
-        return [.025, .5].map(y => ctx.getImageData(canvas.width / 2, y * canvas.height, 1, 1).data[3]);
-    }})()""") == [255, 0]
+    assert [rgba[3] for rgba in tiff_at(images[fields[0]['ImageId']], [[.5, .025], [.5, .5]])] == [255, 0]
+
+
+def filling_closed_fractals_from_recipes(b: Browser):
+    def change(id, value):
+        b.js(f"$('{id}').value = {json.dumps(value)}; $('{id}').dispatchEvent(new Event('change'))")
+
+    def centre():
+        return b.js("""const canvas = $('designer-art').querySelector('[data-layer="1"] canvas');
+            return [...canvas.getContext('2d').getImageData(
+                canvas.width / 2, canvas.height / 2, 1, 1).data]""")
+
+    b.click('designer-tab', 'designer-new', 'designer-tool-fractal', 'designer-add')
+    b.wait("!!$('designer-art').querySelector('[data-layer=\"1\"] canvas')")
+    assert b.js("return $('designer-fractal-recipe').value") == 'Koch snowflake'
+    b.shown('designer-fractal-fill-option')
+    assert centre()[3] == 0
+    change('designer-fractal-fill', 'evenodd')
+    assert b.text('designer-secondary-color-label') == 'Fill colour'
+    change('designer-secondary-color', '#00ff00')
+    assert centre() == [0, 255, 0, 255]
+
+    change('designer-fractal-recipe', 'Dragon curve')
+    assert b.js("return [$('designer-fractal-axiom').value, $('designer-fractal-fill-option').hidden]") == ['FX', True]
+    assert b.js("return $('designer-secondary-color-option').hidden")
+    b.click('designer-undo')
+    assert b.js("return [$('designer-fractal-recipe').value, $('designer-fractal-fill').value]") == ['Koch snowflake', 'evenodd']
+    assert centre() == [0, 255, 0, 255]
+    # Leave nothing unsaved for the next scenario's New card.
+    b.click('designer-save-project')
 
 
 def previewing_live_net2_data_in_designer(b: Browser):
@@ -2131,6 +2193,7 @@ SCENARIOS = [
     exporting_stock_net2_toolbox_items,
     exporting_editable_card_artwork,
     designing_fractals_and_radial_repeats,
+    filling_closed_fractals_from_recipes,
     previewing_live_net2_data_in_designer,
     editing_multiple_layers,
     editing_layers_on_the_canvas,
