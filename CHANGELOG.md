@@ -7,13 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-07
+
+Card Designer leaves beta: its exports import into a real Net2 Card Designer
+with every layer showing, native where Net2 can draw it and as an image where
+it cannot.
+
 ### Added
 
 - **Card Designer** opens existing Net2 XML templates or starts a blank card.
   Edit and arrange text, images and live fields, preview with sample names and
   photos, and download the design as UTF-16 XML. All five sample templates
-  round-tripped in Chrome. Importing into Net2 and printing still need a
-  real-system check.
+  round-tripped in Chrome, and exports import into a real Net2. Printing from
+  Net2 has not been checked.
 - Round or chamfer photo and image corners in **Card Designer**. Net2 XML
   exports use transparent GIF masks with image IDs that survive Net2 import.
 - Undo and redo design edits, and open layer properties from the preview
@@ -31,13 +37,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Layers panel. Shortcuts follow Photoshop: V, T, Ctrl+J, Ctrl+[ and ].
 - Pick an L-system fractal from ten recipes, and fill the enclosed area of
   closed ones such as the Koch snowflake with any fill style.
+- Give ellipses and rectangles an outline width and colour. Net2 draws them
+  itself, except on transparent shapes or outlines too wide for Net2, which
+  export as images.
 
 ### Fixed
 
 - Flattened artwork and uploaded images no longer show a red X in Net2. Net2
   re-saves imported images and rehashes their IDs, so Tusk now exports them as
   TIFFs that Windows re-saves byte for byte, at up to 300 dpi and 1200 px.
-
+- Plain ellipses and rectangles no longer show a red X in Net2. They export in
+  Net2's one-colour mode, and linear gradients at 0° or 90° as Net2's own
+  left-right or top-bottom gradient; other angles export as images. Net2
+  templates' two-colour shapes open as linear gradients.
+- Card Designer draws shapes and artwork at the size they appear on screen,
+  so they are no longer blurry when zoomed.
 - Card Designer accepts Net2 templates with document type declaration syntax
   inside comments or CDATA while still rejecting actual declarations.
 
@@ -510,7 +524,8 @@ because each was a wrong assumption worth remembering:
   reports.
 - Tokens are assumed to be 4 to 8 bytes. Longer ones would be ignored.
 
-[Unreleased]: https://github.com/gregorycarnegie/tusk/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/gregorycarnegie/tusk/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/gregorycarnegie/tusk/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/gregorycarnegie/tusk/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/gregorycarnegie/tusk/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gregorycarnegie/tusk/compare/v0.5.0-beta.3...v0.5.0
