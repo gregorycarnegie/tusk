@@ -407,6 +407,44 @@ pub fn can_transform(layer: &Layer) -> bool {
     matches!(layer.kind(), Kind::Image | Kind::Text) && layer.bounds().is_some()
 }
 
+/// Net2's own gradient for a linear fill at 0° or 90°: `ForeColour` runs to `BackColour`
+/// left to right or top to bottom.
+pub fn native_gradient(layer: &Layer) -> Option<&'static str> {
+    if Fill::of(layer) != Fill::Linear {
+        return None;
+    }
+    match number(layer, DIRECTION, -360.0..=360.0, 0.0).rem_euclid(360.0) {
+        0.0 => Some("Left_Right"),
+        90.0 => Some("Top_Bottom"),
+        _ => None,
+    }
+}
+
+/// A plain shape's solid outline: width in millimetres and ARGB colour, drawn inside its edge.
+pub fn outline(layer: &Layer) -> Option<(f64, u32)> {
+    let width = layer.get("BorderSize").parse::<f64>().ok()?;
+    (layer.is_shape()
+        && !layer.is_fractal()
+        && width > 0.0
+        && matches!(layer.get("BorderStyle").as_str(), "" | "Solid"))
+    .then(|| (width, argb(&layer.get("BorderColour"), 0xff000000)))
+}
+
+/// Net2 draws an outline only on its own shapes, opaque, and narrower than half the shape.
+fn native_outline(layer: &Layer) -> bool {
+    let Some((width, _)) = outline(layer) else {
+        return true;
+    };
+    matches!(layer.get("Transparency").as_str(), "" | "100")
+        && matches!(
+            Shape::parse(&layer.get("ShapeType")),
+            Some(Shape::Rectangle | Shape::Ellipse)
+        )
+        && layer
+            .bounds()
+            .is_some_and(|[_, _, w, h]| 2.0 * width < w.min(h))
+}
+
 pub fn has_effects(layer: &Layer) -> bool {
     let shape = layer.get("ShapeType");
     layer.is_fractal()
@@ -417,7 +455,9 @@ pub fn has_effects(layer: &Layer) -> bool {
             && (rotation(layer) != 0.0
                 || clip(layer).is_some()
                 || matches!(Shape::parse(&shape), Some(Shape::Polygon(_)))))
-        || ((layer.is_shape() || layer.kind() == Kind::Card) && Fill::of(layer) != Fill::Solid)
+        || (layer.is_shape() && Fill::of(layer) != Fill::Solid && native_gradient(layer).is_none())
+        || (layer.kind() == Kind::Card && Fill::of(layer) != Fill::Solid)
+        || !native_outline(layer)
 }
 
 fn canvas(width: u32, height: u32) -> Result<(HtmlCanvasElement, Context), &'static str> {
@@ -552,6 +592,13 @@ fn paint(
             )
             .map_err(|_| DRAW_ERROR)?;
         }
+        if let Some((width, colour_argb)) = outline(layer) {
+            // Twice the width, clipped to the shape, leaves the outline inside the edge as in Net2.
+            shape.path(ctx, w, h, 0.0)?;
+            ctx.set_line_width(2.0 * width);
+            ctx.set_stroke_style_str(&colour(colour_argb));
+            ctx.stroke();
+        }
     }
     ctx.restore();
     if let Some(corners) = corners {
@@ -564,8 +611,15 @@ fn paint(
     Ok(())
 }
 
-pub fn preview(layer: &Layer, w: f64, h: f64) -> Result<HtmlCanvasElement, &'static str> {
-    let (canvas, ctx) = scaled_canvas(w, h, (96.0 / 25.4_f64).min(384.0 / w.max(h)))?;
+/// Draw a layer at `scale` device pixels per millimetre, its size on screen.
+pub fn preview(
+    layer: &Layer,
+    w: f64,
+    h: f64,
+    scale: f64,
+) -> Result<HtmlCanvasElement, &'static str> {
+    // Browsers refuse much larger canvases.
+    let (canvas, ctx) = scaled_canvas(w, h, scale.min(4096.0 / w.max(h)))?;
     paint(&ctx, layer, w, h, None, None)?;
     Ok(canvas)
 }

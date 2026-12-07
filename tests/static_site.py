@@ -1738,6 +1738,58 @@ def exporting_stock_net2_toolbox_items(b: Browser):
     assert 'Ellipse' in b.text('designer-layers') and 'Blank area' in b.text('designer-layers')
 
 
+def exporting_native_net2_shapes(b: Browser):
+    def change(id, value):
+        b.js(f"$('{id}').value = {json.dumps(value)}; $('{id}').dispatchEvent(new Event('change'))")
+
+    b.click('designer-tab', 'designer-new')
+    b.wait("$('designer-layers').children.length === 1")
+    change('designer-name', 'native-shapes')
+    b.click('designer-tool-rectangle', 'designer-add')
+    change('designer-color', '#ff0000')
+    change('designer-art-fill', 'linear')
+    change('designer-secondary-color', '#0000ff')
+    change('designer-gradient-direction', '90')
+    change('designer-outline-width', '0.5')
+    change('designer-outline-color', '#00ff00')
+    b.click('designer-tool-ellipse', 'designer-add')
+    change('designer-outline-width', '1')
+    b.click('designer-tool-rectangle', 'designer-add')
+    change('designer-art-fill', 'linear')
+    change('designer-gradient-direction', '45')
+    # Shapes repaint at the device pixels they cover on screen once the layout settles.
+    b.wait("""(node => node.querySelector('canvas').width + 1
+        >= node.getBoundingClientRect().width * devicePixelRatio)(
+        $('designer-art').querySelector('[data-layer="1"]'))""")
+    b.click('designer-export')
+    raw = b.download_path('native-shapes.xml').read_bytes()
+    result = ET.fromstring(raw)
+    fields = [{p.get('name'): p.get('value') for p in layer}
+              for layer in result.findall('./DisplayItems/DisplayItem')]
+    # No image ID is Net2's colour mode; BackColour 0 keeps it to one colour.
+    gradient, ellipse, flattened = fields[1:]
+    assert {key: gradient[key] for key in ['ImageId', 'ShapeType', 'ForeColour', 'BackColour',
+                                          'GradientFill', 'BorderSize', 'BorderColour']} == {
+        'ImageId': '', 'ShapeType': 'Rectangle', 'ForeColour': str(-65536),
+        'BackColour': str(-16776961), 'GradientFill': 'Top_Bottom', 'BorderSize': '0.5',
+        'BorderColour': str(-16711936)}, gradient
+    assert [ellipse[key] for key in ['ImageId', 'ShapeType', 'BackColour', 'BorderSize']] == [
+        '', 'Ellipse', '0', '1']
+    assert flattened['ImageId'].strip() and result.find(
+        f"./Images/Image[@Id='{flattened['ImageId']}']") is not None
+
+    # The flattened gradient leaves the design unsaved: save it before opening another.
+    b.click('designer-save-project')
+    b.download_path('native-shapes.tusk')
+    encoded = json.dumps(base64.b64encode(raw).decode())
+    b.choose_files('designer-file', f'[[Uint8Array.from(atob({encoded}), ch => ch.charCodeAt(0)), "native-reopened.xml"]]')
+    b.wait("$('designer-name').value === 'native-reopened'")
+    b.click('designer-layer-1')
+    assert b.js("""return ['designer-art-fill', 'designer-gradient-direction',
+        'designer-secondary-color', 'designer-outline-width'].map(id => $(id).value)""") == [
+        'linear', '90', '#0000ff', '0.5']
+
+
 def exporting_editable_card_artwork(b: Browser):
     def change(id, value):
         b.js(f"$('{id}').value = {json.dumps(value)}; $('{id}').dispatchEvent(new Event('change'))")
@@ -2191,6 +2243,7 @@ SCENARIOS = [
     designing_a_net2_card,
     designing_net2_photo_corners,
     exporting_stock_net2_toolbox_items,
+    exporting_native_net2_shapes,
     exporting_editable_card_artwork,
     designing_fractals_and_radial_repeats,
     filling_closed_fractals_from_recipes,

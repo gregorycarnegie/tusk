@@ -455,6 +455,20 @@ impl Template {
             card_art::validate_fractal(card_art::FRACTAL_FIELDS.map(|name| layer.art(name)))
                 .map_err(|error| format!("Invalid fractal in this design. {error}"))?;
         }
+        // Net2 draws a two-colour shape as a gradient: edit it as Tusk's linear fill.
+        for layer in children(&template.items).map(Layer).filter(|layer| {
+            layer.is_shape()
+                && !layer.is_fractal()
+                && layer.art(card_art::FILL).is_empty()
+                && card_art::argb(&layer.get("ForeColour"), 0) != 0
+                && card_art::argb(&layer.get("BackColour"), 0) != 0
+        }) {
+            layer.set_art(card_art::FILL, "linear");
+            layer.set_art(card_art::SECONDARY, &layer.get("BackColour"));
+            if layer.get("GradientFill") == "Top_Bottom" {
+                layer.set_art(card_art::DIRECTION, "90");
+            }
+        }
         if project.is_some() {
             for layer in children(&template.items).map(Layer) {
                 if let Some(settings) = Corners::from_name(&layer.art(PROJECT_CORNERS))
@@ -548,10 +562,14 @@ impl Template {
     /// Net2 export would flatten artwork or drop Tusk-only settings.
     pub fn loses_tusk_data(&self) -> bool {
         children(&self.items).map(Layer).any(|layer| {
+            let native = card_art::native_gradient(&layer).is_some() && layer.is_shape();
             self.needs_png(&layer)
-                || card_art::ATTRIBUTES
-                    .iter()
-                    .any(|name| layer.0.has_attribute(name))
+                || card_art::ATTRIBUTES.iter().any(|name| {
+                    layer.0.has_attribute(name)
+                        && !(native
+                            && [card_art::FILL, card_art::SECONDARY, card_art::DIRECTION]
+                                .contains(name))
+                })
         })
     }
 
@@ -689,7 +707,8 @@ impl Template {
                 || (!layer.is_fractal()
                     && !layer.get("ShapeType").is_empty()
                     && Shape::parse(&layer.get("ShapeType")).is_none())
-                || !matches!(layer.get("BorderSize").as_str(), "" | "0")
+                || (!matches!(layer.get("BorderSize").as_str(), "" | "0")
+                    && card_art::outline(&layer).is_none())
                 || !matches!(
                     layer.get("ImageFill").as_str(),
                     "" | "Fit" | "Stretch" | "Cover"
@@ -767,6 +786,8 @@ impl Template {
                 if let Some(shape) = shape {
                     layer.set("ShapeType", shape);
                     layer.set("ForeColour", "-4210753");
+                    // No image ID: Net2's one-colour mode. " " would show its empty-image cross.
+                    layer.set("ImageId", "");
                     if layer.is_fractal() {
                         for (name, value) in card_art::FRACTAL_FIELDS
                             .into_iter()
@@ -1100,6 +1121,17 @@ impl Template {
                 image_bytes += self.flatten(&layer).await?;
                 if image_bytes > MAX_XML_BYTES / 2 {
                     return Err("The exported XML would exceed 32 MB. Use smaller images.".into());
+                }
+            } else if layer.is_shape() {
+                // Net2 fills with one colour when BackColour is 0, else a gradient to it.
+                layer.set("ImageId", "");
+                match card_art::native_gradient(&layer) {
+                    Some(direction) => {
+                        let second = card_art::argb(&layer.art(card_art::SECONDARY), 0xff2070b0);
+                        layer.set("BackColour", &(second as i32).to_string());
+                        layer.set("GradientFill", direction);
+                    }
+                    None => layer.set("BackColour", "0"),
                 }
             }
             for name in card_art::ATTRIBUTES

@@ -950,6 +950,17 @@ impl Editor {
             _ if kind.is_text() => "Text colour",
             _ => "Colour",
         }));
+        let outlined = layer.is_shape() && !fractal;
+        element("designer-outline-width-option").set_hidden(!outlined);
+        element("designer-outline-color-option").set_hidden(!outlined);
+        let outline = input("designer-outline-width");
+        let border = layer.get("BorderSize");
+        outline.set_value(if border.is_empty() { "0" } else { &border });
+        outline.set_disabled(locked);
+        let outline = input("designer-outline-color");
+        let rgb = argb(&layer.get("BorderColour"), 0xff000000) & 0xffffff;
+        outline.set_value(&format!("#{rgb:06x}"));
+        outline.set_disabled(locked);
         element("designer-background-option").set_hidden(!kind.is_text());
         element("designer-transparent-option").set_hidden(!kind.is_text());
         if kind.is_text() {
@@ -1132,6 +1143,9 @@ impl Editor {
             None => format!("min(100cqw, 100cqh * {})", width / height),
         };
         style(&card, "width", &size);
+        // Paint artwork at the device pixels it covers, so it stays sharp at any zoom.
+        let scale = (card.get_bounding_client_rect().width() / width).max(PX_PER_MM)
+            * web_sys::window().unwrap().device_pixel_ratio();
         select("designer-zoom").set_value(&self.zoom.map_or("fit".into(), |zoom| zoom.to_string()));
         element("designer-size").set_text_content(Some(&format!("{width} × {height} mm")));
         let [sample_first, sample_last, sample_position, sample_personnel] =
@@ -1193,7 +1207,7 @@ impl Editor {
                 };
                 if kind == Kind::Text
                     && card_art::has_effects(&layer)
-                    && let Ok(canvas) = card_art::preview(&layer, w, h)
+                    && let Ok(canvas) = card_art::preview(&layer, w, h, scale)
                 {
                     canvas.set_text_content(Some(&preview));
                     node.append_child(&canvas).unwrap();
@@ -1209,9 +1223,9 @@ impl Editor {
                 } else {
                     self.template.image_url(&layer)
                 };
-                let painted = (layer.is_shape() && card_art::has_effects(&layer)
+                let painted = (layer.is_shape()
                     || kind == Kind::Card && Fill::of(&layer) != Fill::Solid)
-                    && card_art::preview(&layer, w, h).is_ok_and(|canvas| {
+                    && card_art::preview(&layer, w, h, scale).is_ok_and(|canvas| {
                         node.append_child(&canvas).unwrap();
                         true
                     });
@@ -1803,6 +1817,16 @@ impl Editor {
                 notice(&error, true);
                 return;
             }
+            self.changed(before);
+        }
+    }
+
+    fn update_property(&mut self, property: &str, value: &str) {
+        let layer = self.layer();
+        if !self.selection.multiple() && !is_true(&layer, "Locked") && layer.get(property) != value
+        {
+            let before = self.snapshot();
+            layer.set(property, value);
             self.changed(before);
         }
     }
@@ -3045,6 +3069,26 @@ pub fn setup() {
             }
         });
     });
+    on_change("designer-outline-width", || {
+        edit(|editor| {
+            let field = input("designer-outline-width");
+            let value = field.value_as_number();
+            if !value.is_finite() || !field.check_validity() {
+                editor.render_inspector();
+                notice("Enter a number within the field’s range.", true);
+                return;
+            }
+            editor.update_property("BorderSize", &value.to_string());
+        });
+    });
+    on_change("designer-outline-color", || {
+        let value = input("designer-outline-color").value();
+        if let Ok(rgb) = u32::from_str_radix(value.trim_start_matches('#'), 16) {
+            edit(|editor| {
+                editor.update_property("BorderColour", &((0xff000000 | rgb) as i32).to_string())
+            });
+        }
+    });
     on_change("designer-background", || {
         let value = input("designer-background").value();
         if let Ok(rgb) = u32::from_str_radix(value.trim_start_matches('#'), 16) {
@@ -3220,4 +3264,17 @@ pub fn setup() {
         .add_event_listener_with_callback("keydown", keyboard.as_ref().unchecked_ref())
         .unwrap();
     keyboard.forget();
+    // A fitted card resizes with the window and the inspector: repaint its artwork to match.
+    // Drawing a fitted card keeps its size, so this cannot loop.
+    let resize = Closure::<dyn Fn()>::new(|| {
+        edit(|editor| {
+            if editor.zoom.is_none() {
+                editor.draw();
+            }
+        });
+    });
+    web_sys::ResizeObserver::new(resize.as_ref().unchecked_ref())
+        .unwrap()
+        .observe(&element("designer-card"));
+    resize.forget();
 }

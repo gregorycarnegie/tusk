@@ -81,6 +81,7 @@ web-sys = { version = "0.3.107", features = [
     "Url",
     "BeforeUnloadEvent",
     "MediaQueryList",
+    "ResizeObserver",
     "Storage",
     "Hid",
     "HidDevice",
