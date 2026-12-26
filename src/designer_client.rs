@@ -1500,7 +1500,7 @@ impl Editor {
             .map(|offset| {
                 let turn = f64::from(offset) * step;
                 let [dx, dy] = card_art::rotate(relative, turn);
-                let rotation = rotate_copies.then(|| (angle + turn) % 360.0);
+                let rotation = rotate_copies.then_some((angle + turn) % 360.0);
                 ([pivot_x + dx - w / 2.0, pivot_y + dy - h / 2.0], rotation)
             })
             .collect();
