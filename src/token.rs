@@ -1,6 +1,9 @@
 //! Turning a read reply into the token number Net2 would show.
 
 use crate::protocol::{Reply, hex};
+use vstd::prelude::*;
+
+verus! {
 
 /// A Mifare card, the only kind of token this app reads.
 #[derive(Clone, PartialEq)]
@@ -9,6 +12,8 @@ pub struct Token {
     /// What Net2 shows as the token number.
     pub number: u32,
 }
+
+} // verus!
 
 /// The token, if this reply is a read that found a card. An empty payload
 /// means the reader answered but there was nothing on it.

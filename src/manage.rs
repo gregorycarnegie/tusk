@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
+use vstd::prelude::*;
 
 /// A year group's department: "Y12", "Year 12" or "year12", as its prefix
 /// and number. Anything else, "Yellow" or "Year 12 tutors", is not one.
@@ -32,6 +33,71 @@ impl Step {
         }
     }
 }
+
+verus! {
+
+/// The years to rename up by one, in order, so each moves into the year left
+/// vacant by the one before.
+fn moves(lowest: u8, vacant: u8) -> (out: Vec<u8>)
+    ensures
+        out.len() == if lowest < vacant { vacant - lowest } else { 0 },
+        forall|k: int| 0 <= k < out.len() ==> out@[k] == vacant - 1 - k,
+{
+    let mut out = Vec::new();
+    let mut n = vacant;
+    while n > lowest
+        invariant
+            n <= vacant,
+            n == vacant || lowest <= n,
+            out.len() == vacant - n,
+            forall|k: int| 0 <= k < out.len() ==> out@[k] == vacant - 1 - k,
+        decreases n,
+    {
+        n -= 1;
+        out.push(n);
+    }
+    out
+}
+
+/// The years that have a department when only `gap` lacks one.
+spec fn all_but(lowest: int, top: int, gap: int) -> ISet<int> {
+    ISet::new(|year: int| lowest <= year <= top && year != gap)
+}
+
+/// The years that have a department after the first `k` renames.
+spec fn after(start: ISet<int>, moves: Seq<u8>, k: int) -> ISet<int>
+    decreases k,
+{
+    if k <= 0 { start }
+    else {
+        let year = moves[k - 1] as int;
+        after(start, moves, k - 1).remove(year).insert(year + 1)
+    }
+}
+
+/// Wherever a run stops, exactly one year is vacant, and the next rename goes
+/// into it: no two year groups ever share a name, and a resumed run can tell
+/// where to carry on. Once all have run, the vacancy is the lowest year.
+proof fn a_stopped_run_leaves_one_gap(lowest: u8, top: u8, vacant: u8, moves: Seq<u8>, k: int)
+    requires
+        lowest <= vacant <= top,
+        moves.len() == vacant - lowest,
+        forall|i: int| 0 <= i < moves.len() ==> moves[i] == vacant - 1 - i,
+        0 <= k <= moves.len(),
+    ensures
+        after(all_but(lowest as int, top as int, vacant as int), moves, k)
+            == all_but(lowest as int, top as int, vacant - k),
+        k < moves.len() ==> moves[k] + 1 == vacant - k,
+    decreases k,
+{
+    if k > 0 {
+        a_stopped_run_leaves_one_gap(lowest, top, vacant, moves, k - 1);
+    }
+    assert(after(all_but(lowest as int, top as int, vacant as int), moves, k)
+        =~= all_but(lowest as int, top as int, vacant - k));
+}
+
+} // verus!
 
 /// Moves every year group up by renaming its department, so each student
 /// keeps their department and nobody is moved one at a time. The top year
@@ -86,7 +152,7 @@ pub fn promotion(
             ));
         }
     };
-    for n in (lowest..vacant).rev() {
+    for n in moves(lowest, vacant) {
         let (id, prefix, from) = found[&n];
         steps.push(Step::Rename {
             id,

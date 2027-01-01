@@ -7,7 +7,7 @@ most of it cannot be tested without the hardware in front of you.
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.131 --locked
+cargo install wasm-bindgen-cli --version 0.2.132 --locked
 cargo run --locked -- dist
 cargo build --locked --release --lib --target wasm32-unknown-unknown
 wasm-bindgen --target web --no-typescript --out-dir dist target/wasm32-unknown-unknown/release/tusk.wasm
@@ -86,8 +86,8 @@ two connections never fight over it.
 
 ## Formal verification
 
-The application calls the byte codec and token decoder in `tusk-verified`.
-Their Verus/`vstd` contracts are checked by the `verify` CI job. See
+The byte codec and token decoder in `tusk-verified`, and the `verus!` blocks
+in `src/`, carry Verus/`vstd` contracts checked by the `verify` CI job. See
 [verified/README.md](verified/README.md) for the pinned tools, local command,
 proved properties and the parts of the application still outside the proofs.
 

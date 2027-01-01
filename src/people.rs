@@ -2,6 +2,7 @@
 //! record each row becomes. `people_client` checks them against Net2 and
 //! sends them.
 use serde_json::{Map, Value, json};
+use vstd::prelude::*;
 
 /// The fields a column can be mapped to, in the mapping panel's order: what
 /// each is called on screen, then other headings that mean the same. Net2's
@@ -221,6 +222,31 @@ const MONTHS: [&str; 12] = [
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
 ];
 
+verus! {
+
+spec fn month_days(year: int, month: int) -> int {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    if month == 2 && leap { 29 }
+    else { seq![31int, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] }
+}
+
+/// Whether the day is on the calendar, in a year Net2 could mean.
+fn real_date(year: u32, month: u32, day: u32) -> (out: bool)
+    ensures out == (1900 <= year <= 9999 && 1 <= month <= 12
+        && 1 <= day <= month_days(year as int, month as int)),
+{
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        2 => if leap { 29 } else { 28 },
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    matches!(year, 1900..=9999) && day != 0 && day <= days
+}
+
+} // verus!
+
 /// A date as `YYYY-MM-DD`. Taken as 2027-07-31, 2027-Jul-31 (Net2's import
 /// CSV), 31/07/2027 or 31-Jul-2027, day before month, as UK sites write it.
 /// Anything else is refused rather than guessed at.
@@ -251,15 +277,7 @@ pub fn read_date(text: &str) -> Result<Option<String>, String> {
     let (Some(year), Some(month), Some(day)) = (year, month, day) else {
         return Err(refused());
     };
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let days = match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        1..=12 => 31,
-        _ => 0,
-    };
-    if !(1900..=9999).contains(&year) || day == 0 || day > days {
+    if !real_date(year, month, day) {
         return Err(refused());
     }
     Ok(Some(format!("{year:04}-{month:02}-{day:02}")))

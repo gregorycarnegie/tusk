@@ -9,7 +9,7 @@ publish = false
 verify = true
 
 [dependencies]
-vstd = "=0.0.0-2026-11-01-0251"
+vstd.workspace = true
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }

@@ -11,7 +11,7 @@ pub mod tsql;
 
 #[cfg(any(target_arch = "wasm32", test))]
 mod lsystem;
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(target_arch = "wasm32", test, verus_only))]
 mod net2_image;
 
 #[cfg(target_arch = "wasm32")]

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.2] - 2027-01-01
+
+### Added
+
+- Verus proofs beside the code in `src/` for the card queue's next person,
+  portrait user IDs, duplicate portraits, photo sizes, calendar dates, the
+  year change order, spreadsheet column letters and TIFF differencing; see
+  [verification coverage](verified/README.md).
+
+### Changed
+
+- Verus 0.2026.11.29 and Rust 1.100.0 for the proofs.
+- wasm-bindgen 0.2.132. Install the matching `wasm-bindgen-cli` to build.
+
 ## [0.7.1] - 2026-12-26
 
 ### Changed
@@ -532,7 +546,8 @@ because each was a wrong assumption worth remembering:
   reports.
 - Tokens are assumed to be 4 to 8 bytes. Longer ones would be ignored.
 
-[Unreleased]: https://github.com/gregorycarnegie/tusk/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/gregorycarnegie/tusk/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/gregorycarnegie/tusk/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/gregorycarnegie/tusk/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/gregorycarnegie/tusk/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/gregorycarnegie/tusk/compare/v0.6.0...v0.6.1

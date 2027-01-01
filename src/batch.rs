@@ -2,6 +2,7 @@
 //! A queue loaded from Net2 is direct: each tap is saved to Net2 first, and
 //! only counts as assigned once Net2 has accepted it.
 use crate::{net2::User, sheet::Sheet, token::Token};
+use vstd::prelude::*;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Format {
@@ -19,6 +20,8 @@ impl Format {
     }
 }
 
+verus! {
+
 pub struct Row {
     pub fields: Vec<String>,
     pub assigned: Option<Token>,
@@ -29,6 +32,40 @@ pub struct Row {
     pub expired: bool,
     eligible: bool,
 }
+
+impl Row {
+    spec fn waits(self) -> bool {
+        self.eligible && self.assigned is None && !self.skipped && !self.unsure
+    }
+}
+
+/// The first person still waiting for a card. Nobody who has one, was skipped
+/// or needs checking in Net2 is ever picked, and nobody waiting is passed over.
+fn next_waiting(rows: &[Row]) -> (out: Option<usize>)
+    ensures
+        match out {
+            Some(index) => index < rows.len() && rows@[index as int].waits()
+                && forall|i: int| 0 <= i < index ==> !(#[trigger] rows@[i]).waits(),
+            None => forall|i: int| 0 <= i < rows.len() ==> !(#[trigger] rows@[i]).waits(),
+        },
+{
+    let mut index = 0;
+    while index < rows.len()
+        invariant
+            index <= rows.len(),
+            forall|i: int| 0 <= i < index ==> !(#[trigger] rows@[i]).waits(),
+        decreases rows.len() - index,
+    {
+        let row = &rows[index];
+        if row.eligible && row.assigned.is_none() && !row.skipped && !row.unsure {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+} // verus!
 
 pub struct Batch {
     pub headers: Vec<String>,
@@ -173,9 +210,7 @@ impl Batch {
     }
 
     pub fn current(&self) -> Option<usize> {
-        self.rows
-            .iter()
-            .position(|r| r.eligible && r.assigned.is_none() && !r.skipped && !r.unsure)
+        next_waiting(&self.rows)
     }
 
     pub fn value(&self, index: usize) -> String {

@@ -1,28 +1,33 @@
 # Formal verification
 
 This crate contains the executable HID byte codec and token decoding used by
-Tusk through `src/protocol.rs` and `src/token.rs`. These are the actual
-implementations linked into the application. The specifications and proofs
-are erased by ordinary Cargo builds.
+Tusk through `src/protocol.rs` and `src/token.rs`. The application's own pure
+decisions are proved where they live, in `verus!` blocks in `src/`. Both are
+the actual implementations linked into the application. The specifications and
+proofs are erased by ordinary Cargo builds.
 
 ## Run it
 
-Use **Verus 0.2026.11.02.8bf68ee**, **Rust 1.99.1**, and the exact
-`vstd = "=0.0.0-2026-11-01-0251"` dependency in this crate's manifest.
+Use **Verus 0.2026.11.29.f823b28**, **Rust 1.100.0**, and the exact
+`vstd = "=0.0.0-2026-11-29-0413"` pin in the root manifest.
 Download the archive for your platform from the
-[official pinned release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.11.02.8bf68ee),
+[official pinned release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.11.29.f823b28),
 unzip it, and put its directory on `PATH`. Install the matching Rust toolchain:
 
 ```sh
-rustup toolchain install 1.99.1
-cargo verus verify -p tusk-verified --locked --fwd-verus-args-to roots -- --no-cheating
+rustup toolchain install 1.100.0
+cargo verus verify -p tusk -p tusk-verified --locked --fwd-verus-args-to roots -- --no-cheating
 ```
 
 Run this from the repository root. `--no-cheating` rejects `assume`, `admit`,
-`external_body` and `assume_specification` in this crate. Arguments are forwarded
-to the root crate because `vstd` contains trusted standard-library specifications.
-The command also checks `vstd`'s proofs. No application crate is opted into
-verification merely to skip its function bodies.
+`external_body` and `assume_specification` in both crates. Arguments are forwarded
+to these root crates because `vstd` contains trusted standard-library specifications.
+The command also checks `vstd`'s proofs. While editing a proof in `src/`,
+`cargo verus focus -p tusk -- --no-cheating` skips the dependencies' proofs.
+
+Code outside `verus!` is compiled but not checked, including calls into proved
+functions. So the functions the rest of `src/` calls take any input: none has a
+`requires` that an unproved caller could break.
 
 For a fresh check of this crate using the release's bundled, preverified `vstd`
 (without Cargo's incremental verification cache):
@@ -31,20 +36,13 @@ For a fresh check of this crate using the release's bundled, preverified `vstd`
 verus --crate-type lib --edition 2024 verified/src/lib.rs --no-cheating
 ```
 
-On Windows, the locally downloaded tool is at
-`target/verus-tools/verus-x86-win/verus.exe`. In PowerShell:
-
-```powershell
-& ./target/verus-tools/verus-x86-win/verus.exe --crate-type lib --edition 2024 verified/src/lib.rs --no-cheating
-```
-
 The CI `verify` job downloads the pinned Linux release, checks its SHA-256,
 and runs Cargo verification before the site can deploy. Normal development
 still uses `cargo test --locked` and the existing browser tests.
 
 ## Proved properties
 
-All executable functions inside `verus!` are checked for their contracts,
+In this crate, all executable functions inside `verus!` are checked for their contracts,
 index bounds, arithmetic overflow and loop termination:
 
 | Implementation or theorem | Guarantee |
@@ -59,6 +57,21 @@ index bounds, arithmetic overflow and loop termination:
 | `is_read_reply` | Exactly ACK with at least 16 payload bytes. |
 | `token_data` | Returns a token exactly for a read reply with a nonzero payload byte. Keeps UID endings padded to 4, 7 or 10 bytes (longer nonzero data is preserved), and returns the first four bytes big-endian modulo 100,000,000. Every returned number is below 100,000,000. |
 
+In `src/`:
+
+| Implementation or theorem | Guarantee |
+| --- | --- |
+| `batch::next_waiting` | The first row still waiting: never one assigned, skipped, unsure or marked ineligible, and no waiting row is passed over. Marking kept and expired people ineligible is tested, not proved. |
+| `net2::user_id` | Reads exactly the digit strings with no leading zero that fit an `i32`, without overflow. |
+| `a_user_id_has_one_name` | Two different portrait names never give the same user ID. |
+| `net2::duplicate_flags` | True exactly for the IDs that appear more than once. |
+| `net2::fit`, `scale` | Both sides at most 1200, small photos unchanged, the longest side exactly 1200 otherwise, nothing enlarged, and each side its share rounded to the nearest pixel, or 1 at the least. |
+| `people::real_date` | Exactly the Gregorian calendar's days from 1900 to 9999. |
+| `manage::moves` | The renames from the vacant year down to the lowest, in order. |
+| `a_stopped_run_leaves_one_gap` | After any number of those renames exactly one year is vacant, and the next rename goes into it, so no two year groups share a year number. |
+| `sheet::column_letters` | A to Z, then AA, for every index, without overflow. |
+| `net2_image::difference`, `undifference` | The TIFF predictor, and that undoing it restores every row byte for byte. |
+
 The parser intentionally retains its existing acceptance rules: it does not
 require a 41-byte slice or validate EOT/padding on replies. Captured short
 replies are supported. The frame wrapper in `src/protocol.rs` checks the
@@ -72,9 +85,11 @@ following status:
 | Code | Status |
 | --- | --- |
 | `src/protocol.rs`, `src/token.rs` | Call the proved implementations; wrappers, opcode constants and hex formatting are tested Rust outside the proof boundary. |
-| `src/batch.rs` | Queue assignment, duplicate refusal, undo and write-confirmation behavior have tests, not formal proofs. |
-| `src/people.rs`, `src/manage.rs`, `src/net2.rs` | Date rules, promotion planning, record updates, API parsing and image rules have tests, not formal proofs. |
-| `src/sheet.rs`, `src/tsql.rs` | Spreadsheet parsing/export and SQL generation, including their dependencies, are outside the proofs. |
+| `src/batch.rs` | Who is next is proved. Assignment, duplicate refusal, undo and write-confirmation behavior have tests, not formal proofs. |
+| `src/people.rs`, `src/manage.rs`, `src/net2.rs` | The functions above are proved. Splitting date text, finding year groups, record updates and API parsing have tests, not formal proofs. |
+| `src/net2_image.rs` | Differencing is proved. LZW, the TIFF layout and image IDs have tests. |
+| `src/lsystem.rs`, `src/card_*.rs`, `src/designer_*.rs` | Floating-point drawing and the card designer are outside the proofs. |
+| `src/sheet.rs`, `src/tsql.rs` | Column letters are proved. Spreadsheet parsing/export and SQL generation, including their dependencies, are outside the proofs. |
 | `src/reader.rs`, `src/*_client.rs`, `src/client.rs` | Browser I/O, polling, async state, authentication and Net2 writes are outside the proofs. |
 | `src/app.rs`, `src/main.rs`, CSS | Page generation and presentation are outside the proofs. |
 
@@ -85,13 +100,13 @@ Verus, Z3, `vstd`'s standard-library specifications and the compilation/ghost
 erasure process are trusted. Allocation failure and actual device/server
 behavior are not proved.
 
-## Validation on 22 November 2026
+## Validation on 1 January 2027
 
-- Verus: **20 verified, 0 errors** for this crate, including `--no-cheating`.
-- Cargo verification also checked `vstd`: **2159 verified, 0 errors**.
-- Existing host tests: **159 library tests and 1 site test passed**.
-- The WebAssembly library compiled with `cargo check --locked --lib --target wasm32-unknown-unknown`.
-- A temporary mutant changing token conversion to modulo 100,000,001 failed
-  its postcondition, demonstrating that the number contract detects the error.
+- Verus, with `--no-cheating`: **31 verified, 0 errors** in `src/` and
+  **20 verified, 0 errors** in this crate. `vstd`: **2357 verified, 0 errors**.
+- Host tests: **182 library tests and 1 site test passed**. Browser tests:
+  **12 passed** in headless Chrome.
+- One bug planted in each of the ten proved functions in `src/` made that
+  function fail verification.
 
-The browser suite and physical hardware were not exercised during this change.
+Physical hardware and a real Net2 server were not exercised during this change.

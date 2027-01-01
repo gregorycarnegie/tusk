@@ -1,6 +1,7 @@
 //! Spreadsheets as rows of text: CSV, tab-separated text, and the first sheet
 //! of an Excel or OpenDocument workbook. Whatever came in goes out as CSV.
 use calamine::{Data, Reader};
+use vstd::prelude::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sheet {
@@ -142,16 +143,34 @@ pub fn guess(headers: &[String], names: &[impl AsRef<str>]) -> Option<usize> {
     }
 }
 
+verus! {
+
+spec fn letters_of(index: nat) -> Seq<u8>
+    decreases index,
+{
+    let last = (65 + index % 26) as u8;
+    if index < 26 { seq![last] } else { letters_of((index / 26 - 1) as nat).push(last) }
+}
+
+/// A column's letters as a spreadsheet counts them: A to Z, then AA.
+fn column_letters(index: usize) -> (out: Vec<u8>)
+    ensures out@ == letters_of(index as nat),
+    decreases index,
+{
+    let mut out = if index < 26 { Vec::new() } else { column_letters(index / 26 - 1) };
+    out.push(b'A' + (index % 26) as u8);
+    proof { assert(out@ =~= letters_of(index as nat)); }
+    out
+}
+
+} // verus!
+
 /// A column's name in a picker: its heading, or its spreadsheet letter.
 pub fn column_name(headers: &[String], index: usize) -> String {
     match headers.get(index).map(|h| h.trim()) {
         Some(header) if !header.is_empty() => header.to_string(),
         _ => {
-            let (mut letters, mut n) = (String::new(), index + 1);
-            while n > 0 {
-                letters.insert(0, (b'A' + ((n - 1) % 26) as u8) as char);
-                n = (n - 1) / 26;
-            }
+            let letters: String = column_letters(index).into_iter().map(char::from).collect();
             format!("Column {letters}")
         }
     }

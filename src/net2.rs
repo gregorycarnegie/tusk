@@ -4,6 +4,7 @@
 //! to it directly and no Tusk server is needed.
 use sea_query::{Expr, JoinType, Order, Query};
 use serde_json::Value;
+use vstd::prelude::*;
 
 /// Net2's token types: the API's name, then the label Net2 shows, in Net2's
 /// order. Net2's "Dual credential" has no API name, so it is not offered.
@@ -30,8 +31,12 @@ pub const DEFAULT_TOKEN_TYPE: &str = "ProxIsoCardWithoutMagstripe";
 
 pub const MAX_IMAGE_BYTES: usize = 3 * 1024 * 1024 + 512 * 1024;
 pub const MAX_PIXELS: u64 = 40_000_000;
+verus! {
+
 /// The longest side of a photo Tusk converts. Plenty for an ID card.
 pub const MAX_EDGE: u32 = 1200;
+
+} // verus!
 
 /// A refusal by Net2, or no answer at all.
 #[derive(Clone, Debug, PartialEq)]
@@ -442,16 +447,102 @@ pub fn lost_tokens(body: &str, keep: &str) -> Result<Vec<(i64, String, Value)>, 
 const NAME_RULE: &str =
     "Name the file with its Net2 user ID, like 12345.jpg, with no leading zeros.";
 
+verus! {
+
+spec fn canonical(digits: Seq<u8>) -> bool {
+    digits.len() > 0 && digits[0] != 48
+        && forall|i: int| 0 <= i < digits.len() ==> 48 <= #[trigger] digits[i] <= 57
+}
+
+spec fn decimal(digits: Seq<u8>) -> int
+    decreases digits.len(),
+{
+    if digits.len() == 0 { 0 }
+    else { decimal(digits.drop_last()) * 10 + (digits.last() - 48) }
+}
+
+/// The ID these ASCII digits write, if they are the one way to write it.
+fn user_id(digits: &[u8]) -> (out: Option<i32>)
+    ensures
+        match out {
+            Some(id) => canonical(digits@) && id == decimal(digits@),
+            None => !canonical(digits@) || decimal(digits@) > i32::MAX,
+        },
+{
+    if digits.is_empty() || digits[0] == b'0' { return None; }
+    let mut id = 0i32;
+    let mut i = 0;
+    while i < digits.len()
+        invariant
+            i <= digits.len(), digits.len() > 0, digits@[0] != 48, id >= 0,
+            id == decimal(digits@.take(i as int)),
+            forall|j: int| 0 <= j < i ==> 48 <= #[trigger] digits@[j] <= 57,
+        decreases digits.len() - i,
+    {
+        let digit = digits[i].wrapping_sub(b'0');
+        if digit > 9 { return None; }
+        proof {
+            assert(digits@.take(i + 1).drop_last() =~= digits@.take(i as int));
+            if canonical(digits@) { decimal_grows(digits@, i + 1); }
+        }
+        let next = id as i64 * 10 + digit as i64;
+        if next > i32::MAX as i64 { return None; }
+        id = next as i32;
+        i += 1;
+    }
+    proof { assert(digits@.take(digits.len() as int) =~= digits@); }
+    Some(id)
+}
+
+/// More digits never make a smaller number, so the loop may stop early.
+proof fn decimal_grows(digits: Seq<u8>, n: int)
+    requires canonical(digits), 0 <= n <= digits.len(),
+    ensures 0 <= decimal(digits.take(n)) <= decimal(digits),
+    decreases digits.len() - n, n,
+{
+    if n < digits.len() {
+        decimal_grows(digits, n + 1);
+        assert(digits.take(n + 1).drop_last() =~= digits.take(n));
+        decimal_nonnegative(digits.take(n));
+    } else {
+        assert(digits.take(n) =~= digits);
+        decimal_nonnegative(digits);
+    }
+}
+
+proof fn decimal_nonnegative(digits: Seq<u8>)
+    requires forall|i: int| 0 <= i < digits.len() ==> 48 <= #[trigger] digits[i] <= 57,
+    ensures decimal(digits) >= 0, digits.len() > 0 && digits[0] != 48 ==> decimal(digits) > 0,
+    decreases digits.len(),
+{
+    if digits.len() > 0 { decimal_nonnegative(digits.drop_last()); }
+}
+
+/// Two different names never mean the same person.
+proof fn a_user_id_has_one_name(a: Seq<u8>, b: Seq<u8>)
+    requires canonical(a), canonical(b), decimal(a) == decimal(b),
+    ensures a == b,
+    decreases a.len(),
+{
+    let (x, y) = (a.drop_last(), b.drop_last());
+    decimal_nonnegative(x);
+    decimal_nonnegative(y);
+    assert(decimal(x) == decimal(y) && a.last() == b.last());
+    if x.len() > 0 && y.len() > 0 { a_user_id_has_one_name(x, y); }
+    assert(x =~= y);
+    assert(a =~= x.push(a.last()));
+    assert(b =~= y.push(b.last()));
+}
+
+} // verus!
+
 /// The filename is the only link between a portrait and a person, so anything
 /// ambiguous is rejected rather than guessed at. `00123.jpg` would otherwise
 /// silently be the same person as `123.jpg`. Any extension is accepted:
 /// whether the browser can decode the contents is found out when reading it.
 pub fn portrait_user_id(filename: &str) -> Result<i32, String> {
     let (stem, _) = filename.rsplit_once('.').ok_or(NAME_RULE)?;
-    if stem.is_empty() || stem.starts_with('0') || !stem.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(NAME_RULE.into());
-    }
-    stem.parse::<i32>().map_err(|_| NAME_RULE.into())
+    user_id(stem.as_bytes()).ok_or_else(|| NAME_RULE.into())
 }
 
 /// Whether the file can go to Net2 exactly as it is; anything else is
@@ -475,25 +566,93 @@ pub fn check_portrait(filename: &str, header: &[u8], size: usize) -> Result<(), 
     }
 }
 
+verus! {
+
+/// `side` scaled by `MAX_EDGE / longest`, rounded, and never down to nothing.
+fn scale(side: u32, longest: u32) -> (out: u32)
+    requires side <= longest, longest > MAX_EDGE,
+    ensures
+        1 <= out <= MAX_EDGE,
+        side == longest ==> out == MAX_EDGE,
+        out <= side || side == 0,
+        out == 1 || -longest <= 2 * (out * longest - side * MAX_EDGE) <= longest,
+{
+    let (s, l) = (side as u64, longest as u64);
+    assert(s * 1200 + l / 2 <= 1201 * 0xFFFF_FFFF) by (nonlinear_arith)
+        requires s <= 0xFFFF_FFFF, l <= 0xFFFF_FFFF;
+    let n = s * MAX_EDGE as u64 + l / 2;
+    let out = n / l;
+    proof {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n as int, l as int);
+        assert(out <= 1200) by (nonlinear_arith)
+            requires n == l * out + n % l, 0 <= n % l, n <= l * 1200 + l / 2, l > 1200;
+        assert(s == l ==> out == 1200) by (nonlinear_arith)
+            requires n == l * out + n % l, 0 <= n % l < l, n == s * 1200 + l / 2, l > 1200;
+        assert(s > 0 ==> out <= s) by (nonlinear_arith)
+            requires n == l * out + n % l, 0 <= n % l, n == s * 1200 + l / 2, l > 1200;
+        assert(-l <= 2 * (out * l - s * 1200) <= l) by (nonlinear_arith)
+            requires n == l * out + n % l, 0 <= n % l < l, n == s * 1200 + l / 2, l > 1200;
+    }
+    if out == 0 { 1 } else { out as u32 }
+}
+
 /// The size to redraw a photo at: its own, or scaled down so the longest side
 /// is `MAX_EDGE`. Never enlarged.
-pub fn fit(width: u32, height: u32) -> (u32, u32) {
-    let longest = width.max(height);
+pub fn fit(width: u32, height: u32) -> (out: (u32, u32))
+    ensures
+        out.0 <= MAX_EDGE && out.1 <= MAX_EDGE,
+        out.0 <= width || width == 0,
+        out.1 <= height || height == 0,
+        width <= MAX_EDGE && height <= MAX_EDGE ==> out == (width, height),
+        width > MAX_EDGE || height > MAX_EDGE ==> out.0 == MAX_EDGE || out.1 == MAX_EDGE,
+{
+    let longest = if width > height { width } else { height };
     if longest <= MAX_EDGE {
         return (width, height);
     }
-    let scale = |side: u32| {
-        ((side as u64 * MAX_EDGE as u64 + longest as u64 / 2) / longest as u64).max(1) as u32
-    };
-    (scale(width), scale(height))
+    (scale(width, longest), scale(height, longest))
 }
 
 /// True for every copy of an ID that appears more than once.
-pub fn duplicate_flags(ids: &[Option<i32>]) -> Vec<bool> {
-    ids.iter()
-        .map(|id| id.is_some() && ids.iter().filter(|other| *other == id).count() > 1)
-        .collect()
+pub fn duplicate_flags(ids: &[Option<i32>]) -> (out: Vec<bool>)
+    ensures
+        out.len() == ids.len(),
+        forall|i: int| 0 <= i < ids.len() ==> #[trigger] out@[i] == repeated(ids@, i, ids.len() as int),
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < ids.len()
+        invariant
+            i <= ids.len(), out.len() == i,
+            forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == repeated(ids@, k, ids.len() as int),
+        decreases ids.len() - i,
+    {
+        let mut found = false;
+        if let Some(id) = ids[i] {
+            let mut j = 0;
+            while j < ids.len()
+                invariant
+                    i < ids.len(), j <= ids.len(), ids@[i as int] == Some(id),
+                    found == repeated(ids@, i as int, j as int),
+                decreases ids.len() - j,
+            {
+                let same = match ids[j] { Some(other) => other == id, None => false };
+                if same && j != i { found = true; }
+                j += 1;
+            }
+        }
+        out.push(found);
+        i += 1;
+    }
+    out
 }
+
+/// Whether one of the first `n` other entries holds the same ID as entry `i`.
+pub open spec fn repeated(ids: Seq<Option<i32>>, i: int, n: int) -> bool {
+    ids[i] is Some && exists|j: int| 0 <= j < n && j != i && #[trigger] ids[j] == ids[i]
+}
+
+} // verus!
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
@@ -724,9 +883,9 @@ mod tests {
              WHERE [c].[CardNumber] = 34935097 ORDER BY [c].[LostCard] ASC"
         );
         // Net2's own reply to this query, for card 54447157, on 2026-10-02.
-        let real = r#"[{"lost":false,"userid":2,"firstname":"Amara","middlename":"","surname":"Okafor","department":"Year 7"}]"#;
+        let reply = r#"[{"lost":false,"userid":2,"firstname":"Amara","middlename":"","surname":"Okafor","department":"Year 7"}]"#;
         assert_eq!(
-            describe_owners(real).as_deref(),
+            describe_owners(reply).as_deref(),
             Ok("Amara Okafor (user 2) · Year 7")
         );
         // The shape Net2 sent for sdk.Cards on 2026-10-02, with Tusk's aliases.
