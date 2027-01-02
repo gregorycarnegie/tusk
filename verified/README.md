@@ -27,7 +27,9 @@ The command also checks `vstd`'s proofs. While editing a proof in `src/`,
 
 Code outside `verus!` is compiled but not checked, including calls into proved
 functions. So the functions the rest of `src/` calls take any input: none has a
-`requires` that an unproved caller could break.
+`requires` that an unproved caller could break. The queue's methods do need one
+thing, `ok`. Its fields are private to `src/queue.rs`, which holds nothing but
+proved code: `Queue::new` starts with `ok` and every method keeps it.
 
 For a fresh check of this crate using the release's bundled, preverified `vstd`
 (without Cargo's incremental verification cache):
@@ -61,12 +63,14 @@ In `src/`:
 
 | Implementation or theorem | Guarantee |
 | --- | --- |
-| `batch::next_waiting` | The first row still waiting: never one assigned, skipped, unsure or marked ineligible, and no waiting row is passed over. Marking kept and expired people ineligible is tested, not proved. |
-| `batch::holder` | Finds another row with the tapped card exactly when there is one, whether just assigned or already in the spreadsheet. Numbers match whatever their surrounding spaces or leading zeros, and hex whatever its case. |
-| `batch::record` | An assignment or skip changes only that person's row, and adds them to the undo history. |
-| `batch::take_back`, `last_step` | Undo returns the last person recorded to waiting, with no card, and changes nobody else. It refuses when their card is saved in Net2. |
-| `undo_restores_the_rows` | Undoing what was just recorded gives back every row exactly as it was. |
-| `recording_is_sound`, `undoing_is_sound`, `no_cards_is_sound`, `a_refusal_is_sound` | Nobody else ever has a card that was handed out, not even as a number in the spreadsheet, after any sequence of assignments, skips, undos and Net2 refusals. This holds even if undo brings back a replaced number, and even if the spreadsheet itself has duplicates. |
+| `Queue::new` | Everyone starts without a new card. Nobody expired is queued, nor, unless cards are being replaced, anyone whose Card Number cell is filled in. |
+| `QueueView::ok` | True of every queue at every moment. Nobody else has a card that was handed out, not even as a number in the spreadsheet, and that stays true however many steps are undone. This needs no duplicate-free spreadsheet, and covers undo bringing back a replaced number. While Net2 is answering, the card is still free and its person still waiting. The reader only signals a card somebody was given. |
+| `Queue::current` | The first person still waiting: never one assigned, skipped, unsure or not queued, and no waiting person is passed over. |
+| `Queue::observe` | Exactly what each tap does. A paused queue, a card still held from before, and one tapped while Net2 is answering do nothing. A card someone else has is refused, naming who has it. Any other card goes to the next person, or to Net2 first for a direct queue. |
+| `Queue::saved`, `refused` | Only an accepted card is recorded, for the person it was sent for. After a refusal that person is still next, unless they keep their old card or the outcome is unknown. |
+| `Queue::skip`, `undo` | Only that person's row changes. Undo returns the last person assigned or skipped to waiting, and refuses while Net2 is answering or when their card is saved there. |
+| `Queue::resume`, `pause`, `take_signal`, `set_format`, `downloaded` | Change only what they say. The format cannot change once a card has been handed out, and a signal is sent once. |
+| `holder` | Finds another person with the tapped card exactly when there is one, whether just assigned or already in the spreadsheet. Numbers match whatever their surrounding spaces or leading zeros, and hex whatever its case. |
 | `net2::number` | Reads exactly the digit strings that fit a `u32`, without overflow. |
 | `net2::user_id` | Reads exactly the digit strings with no leading zero that fit an `i32`. |
 | `a_user_id_has_one_name` | Two different portrait names never give the same user ID. |
@@ -76,6 +80,10 @@ In `src/`:
 | `manage::moves` | The renames from the vacant year down to the lowest, in order. |
 | `a_stopped_run_leaves_one_gap` | After any number of those renames exactly one year is vacant, and the next rename goes into it, so no two year groups share a year number. |
 | `sheet::column_letters` | A to Z, then AA, for every index, without overflow. |
+| `manage::years_before` | The purge cutoff is a real date exactly that many years ago, or 28 February when that year has no 29th. Never later, which would purge someone too soon. |
+| `sheet::only` | A column is guessed only when exactly one heading matches. |
+| `tsql::escape`, `text_stays_in_its_quotes` | Any text put in a query is read back by SQL Server as exactly that text, and the SQL after it is untouched. So a name cannot run as SQL. |
+| `protocol::hex_digits`, `hex_names_one_card` | The hex of a card, and that two different cards never have the same hex. |
 | `net2_image::difference`, `undifference` | The TIFF predictor, and that undoing it restores every row byte for byte. |
 
 The parser intentionally retains its existing acceptance rules: it does not
@@ -90,12 +98,13 @@ following status:
 
 | Code | Status |
 | --- | --- |
-| `src/protocol.rs`, `src/token.rs` | Call the proved implementations; wrappers, opcode constants and hex formatting are tested Rust outside the proof boundary. |
-| `src/batch.rs` | Who is next, which cards are duplicates, recording an assignment or skip, and undo are proved. The `Batch` methods that call these in order, including holding the queue still while Net2 answers, have tests, not formal proofs. So do notices, pausing and export. |
+| `src/protocol.rs`, `src/token.rs` | Hex is proved. Otherwise they call the proved implementations; wrappers and opcode constants are tested Rust outside the proof boundary. |
+| `src/queue.rs` | The whole queue is proved. |
+| `src/batch.rs` | Reads names and columns, words the notices and exports the CSV. Tested, not proved. |
 | `src/people.rs`, `src/manage.rs`, `src/net2.rs` | The functions above are proved. Splitting date text, finding year groups, record updates and API parsing have tests, not formal proofs. |
 | `src/net2_image.rs` | Differencing is proved. LZW, the TIFF layout and image IDs have tests. |
 | `src/lsystem.rs`, `src/card_*.rs`, `src/designer_*.rs` | Floating-point drawing and the card designer are outside the proofs. |
-| `src/sheet.rs`, `src/tsql.rs` | Column letters are proved. Spreadsheet parsing/export and SQL generation, including their dependencies, are outside the proofs. |
+| `src/sheet.rs`, `src/tsql.rs` | The functions above are proved. Spreadsheet parsing/export and the rest of SQL generation, including names in brackets and their dependencies, are outside the proofs. |
 | `src/reader.rs`, `src/*_client.rs`, `src/client.rs` | Browser I/O, polling, async state, authentication and Net2 writes are outside the proofs. |
 | `src/app.rs`, `src/main.rs`, CSS | Page generation and presentation are outside the proofs. |
 
@@ -108,9 +117,9 @@ behavior are not proved.
 
 ## Validation on 2 January 2027
 
-- Verus, with `--no-cheating`: **57 verified, 0 errors** in `src/` and
+- Verus, with `--no-cheating`: **92 verified, 0 errors** in `src/` and
   **20 verified, 0 errors** in this crate. `vstd`: **2357 verified, 0 errors**.
-- Host tests: **183 library tests and 1 site test passed**. Browser tests:
+- Host tests: **188 library tests and 1 site test passed**. Browser tests:
   **12 passed** in headless Chrome.
 - Bugs planted in the proved functions in `src/` each made verification fail.
 

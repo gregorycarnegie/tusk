@@ -3,6 +3,7 @@
 // These implementations are checked by Verus; display formatting stays here.
 use tusk_verified::MAX_PAYLOAD;
 pub use tusk_verified::{ACK, REPORT_BYTES, Reply, is_read_reply, parse};
+use vstd::prelude::*;
 
 /// Any address with the high bit set works; it only picks the key phase.
 pub const ADDR: u8 = 0x88;
@@ -36,8 +37,72 @@ pub const INIT: [(u8, u8, &[u8]); 5] = [
 ];
 
 pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02X}")).collect()
+    hex_digits(bytes).into_iter().collect()
 }
+
+verus! {
+
+spec fn hex_digit(nibble: int) -> char {
+    (if nibble < 10 { '0' as u8 + nibble } else { 'A' as u8 + nibble - 10 }) as u8 as char
+}
+
+fn digit(nibble: u8) -> (out: char)
+    requires nibble < 16,
+    ensures out == hex_digit(nibble as int),
+{
+    (if nibble < 10 { b'0' + nibble } else { b'A' + (nibble - 10) }) as char
+}
+
+spec fn hex_text(bytes: Seq<u8>) -> Seq<char> {
+    Seq::new(2 * bytes.len(), |i: int| hex_digit(if i % 2 == 0 { bytes[i / 2] / 16 } else { bytes[i / 2] % 16 } as int))
+}
+
+fn hex_digits(bytes: &[u8]) -> (out: Vec<char>)
+    ensures out@ == hex_text(bytes@),
+{
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len()
+        invariant
+            at <= bytes.len(), out.len() == 2 * at,
+            forall|i: int| 0 <= i < out.len() ==> #[trigger] out@[i] == hex_text(bytes@)[i],
+        decreases bytes.len() - at,
+    {
+        out.push(digit(bytes[at] / 16));
+        out.push(digit(bytes[at] % 16));
+        at += 1;
+    }
+    assert(out@ =~= hex_text(bytes@));
+    out
+}
+
+proof fn digits_differ(a: int, b: int)
+    requires 0 <= a < 16, 0 <= b < 16, hex_digit(a) == hex_digit(b),
+    ensures a == b,
+{
+    assert(hex_digit(a) as u32 == if a < 10 { 48 + a } else { 55 + a });
+    assert(hex_digit(b) as u32 == if b < 10 { 48 + b } else { 55 + b });
+}
+
+/// Two different cards never have the same hex, which is how the queue tells
+/// them apart.
+proof fn hex_names_one_card(a: Seq<u8>, b: Seq<u8>)
+    requires hex_text(a) == hex_text(b),
+    ensures a == b,
+{
+    assert(hex_text(a).len() == 2 * a.len() && hex_text(b).len() == 2 * b.len());
+    assert forall|i: int| 0 <= i < a.len() implies a[i] == b[i] by {
+        assert(hex_text(a)[2 * i] == hex_digit((a[i] / 16) as int));
+        assert(hex_text(b)[2 * i] == hex_digit((b[i] / 16) as int));
+        assert(hex_text(a)[2 * i + 1] == hex_digit((a[i] % 16) as int));
+        assert(hex_text(b)[2 * i + 1] == hex_digit((b[i] % 16) as int));
+        digits_differ((a[i] / 16) as int, (b[i] / 16) as int);
+        digits_differ((a[i] % 16) as int, (b[i] % 16) as int);
+    }
+    assert(a =~= b);
+}
+
+} // verus!
 
 /// Build a frame: STX, length, address, opcode, payload, checksum, EOT. The
 /// length counts STX through checksum, which is how the reader frames replies.

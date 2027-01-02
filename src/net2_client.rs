@@ -280,7 +280,10 @@ pub fn render(state: &State) {
     element("net2-disconnect")
         .unchecked_into::<web_sys::HtmlButtonElement>()
         .set_disabled(crate::manage_client::busy());
-    let sending = state.batch.as_ref().is_some_and(|b| b.sending.is_some());
+    let sending = state
+        .batch
+        .as_ref()
+        .is_some_and(|b| b.queue.sending().is_some());
     element("batch-load")
         .unchecked_into::<web_sys::HtmlButtonElement>()
         .set_disabled(state.net2.is_none() || sending);
@@ -785,9 +788,9 @@ pub fn setup(state: Rc<RefCell<State>>) {
         state.net2 = None;
         state.net2_status = (Tone::Idle, "Disconnected".into());
         if let Some(batch) = &mut state.batch
-            && batch.net2_ids.is_some()
+            && batch.direct()
         {
-            batch.running = false;
+            batch.queue.pause();
         }
         crate::client::render(&state);
     });

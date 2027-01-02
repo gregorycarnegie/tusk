@@ -14,7 +14,9 @@ use web_sys::{HtmlButtonElement, HtmlInputElement, HtmlSelectElement};
 
 use crate::{
     client::{element, on_click},
-    manage::{Step, has_temporary_access, promotion, undo_expiry, with_expiry, with_level},
+    manage::{
+        Step, has_temporary_access, promotion, purge_cutoff, undo_expiry, with_expiry, with_level,
+    },
     net2::{Failure, TOKEN_TYPES, User, failure, read_named, read_user, read_users},
     net2_client::{call, card_type, fill, load_departments, save_card, today},
     portrait_client::{PACE_MS, sleep},
@@ -319,13 +321,10 @@ fn preview_purge() {
         return notice("Enter a retention period from 1 to 100 years.");
     }
     let now = js_sys::Date::new_0();
-    let year = now.get_full_year() - years;
-    let month = now.get_month() + 1;
-    let day = now.get_date();
-    let mut cutoff = format!("{year:04}-{month:02}-{day:02}");
-    if crate::people::read_date(&cutoff).is_err() {
-        cutoff = format!("{year:04}-02-28");
-    }
+    let today = [now.get_full_year(), now.get_month() + 1, now.get_date()];
+    let Some(cutoff) = purge_cutoff(today, years) else {
+        return notice("This computer’s date is wrong, so nobody can be purged.");
+    };
     let candidates = ROWS.with_borrow(|rows| {
         rows.iter()
             .filter(|row| row.ticked && row.user.expired(&cutoff))

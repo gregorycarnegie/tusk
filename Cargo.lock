@@ -1361,7 +1361,7 @@ dependencies = [
 
 [[package]]
 name = "tusk"
-version = "0.7.4"
+version = "0.7.5-beta.1"
 dependencies = [
  "calamine",
  "csv",

@@ -449,11 +449,11 @@ const NAME_RULE: &str =
 
 verus! {
 
-pub(crate) open spec fn all_digits(text: Seq<char>) -> bool {
+pub open spec fn all_digits(text: Seq<char>) -> bool {
     text.len() > 0 && forall|i: int| 0 <= i < text.len() ==> '0' <= #[trigger] text[i] <= '9'
 }
 
-pub(crate) open spec fn decimal(digits: Seq<char>) -> int
+pub open spec fn decimal(digits: Seq<char>) -> int
     decreases digits.len(),
 {
     if digits.len() == 0 { 0 }

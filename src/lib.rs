@@ -5,6 +5,7 @@ pub mod manage;
 pub mod net2;
 pub mod people;
 pub mod protocol;
+pub mod queue;
 pub mod sheet;
 pub mod token;
 pub mod tsql;

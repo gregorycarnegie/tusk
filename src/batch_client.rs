@@ -73,28 +73,28 @@ pub fn render(state: &State) {
     let Some(batch) = &state.batch else { return };
     element("batch-file-name").set_text_content(Some(&state.batch_filename));
     let assigned = batch.assigned_count();
-    let skipped = batch.rows.iter().filter(|r| r.skipped).count();
-    let kept = (0..batch.rows.len())
+    let skipped = batch.queue.rows().iter().filter(|r| r.skipped).count();
+    let kept = (0..batch.queue.rows().len())
         .filter(|&i| batch.row_status(i) == "Kept")
         .count();
-    let waiting = (0..batch.rows.len())
+    let waiting = (0..batch.queue.rows().len())
         .filter(|&i| batch.row_status(i) == "Waiting")
         .count();
-    let done = 100 * (batch.rows.len() - waiting) / batch.rows.len().max(1);
+    let done = 100 * (batch.queue.rows().len() - waiting) / batch.queue.rows().len().max(1);
     element("batch-meter")
         .set_attribute("style", &format!("width: {done}%"))
         .unwrap();
-    let expired = match batch.rows.iter().filter(|r| r.expired).count() {
+    let expired = match batch.queue.rows().iter().filter(|r| r.expired).count() {
         0 => String::new(),
         n => format!(" · {n} expired"),
     };
     element("batch-progress").set_text_content(Some(&format!(
         "{} people · {assigned} assigned · {kept} kept · {skipped} skipped{expired}",
-        batch.rows.len()
+        batch.queue.rows().len()
     )));
-    let current = batch.current();
+    let current = batch.queue.current();
     element("batch-prompt").set_text_content(Some(&match current {
-        Some(i) if batch.running => format!("Please tap {}’s card", batch.name(i)),
+        Some(i) if batch.queue.running() => format!("Please tap {}’s card", batch.name(i)),
         Some(i) => format!("Next: {}", batch.name(i)),
         None => "Queue complete — review and download your CSV".into(),
     }));
@@ -104,17 +104,17 @@ pub fn render(state: &State) {
         &batch.notice
     };
     element("batch-notice").set_text_content(Some(notice));
-    let sending = batch.sending.is_some();
+    let sending = batch.queue.sending().is_some();
     disabled(
         "batch-start",
-        current.is_none() || batch.running || state.status.0 != Tone::Ready,
+        current.is_none() || batch.queue.running() || state.status.0 != Tone::Ready,
     );
-    disabled("batch-pause", !batch.running || sending);
+    disabled("batch-pause", !batch.queue.running() || sending);
     disabled("batch-skip", current.is_none() || sending);
-    disabled("batch-undo", !batch.can_undo());
+    disabled("batch-undo", !batch.queue.can_undo());
     input("batch-file").set_disabled(sending);
-    format.set_disabled(assigned != 0 || batch.net2_ids.is_some());
-    format.set_value(if batch.format == Format::Hex {
+    format.set_disabled(assigned != 0 || batch.direct());
+    format.set_value(if batch.queue.format() == Format::Hex {
         "hex"
     } else {
         "decimal"
@@ -122,9 +122,9 @@ pub fn render(state: &State) {
     // Reuse rows so an unchanged reader status does not rebuild hundreds of nodes.
     let body = element("batch-rows");
     let document = web_sys::window().unwrap().document().unwrap();
-    if body.child_element_count() as usize != batch.rows.len() {
+    if body.child_element_count() as usize != batch.queue.rows().len() {
         body.set_text_content(None);
-        for _ in &batch.rows {
+        for _ in batch.queue.rows() {
             let row = document.create_element("tr").unwrap();
             for _ in 0..4 {
                 row.append_child(&document.create_element("td").unwrap())
@@ -134,7 +134,7 @@ pub fn render(state: &State) {
         }
     }
     let mut row = body.first_element_child();
-    for i in 0..batch.rows.len() {
+    for i in 0..batch.queue.rows().len() {
         let node = row.unwrap();
         node.set_class_name(if current == Some(i) {
             "current-person"
@@ -179,7 +179,7 @@ pub fn setup(state: Rc<RefCell<State>>) {
             if state.tool != Tool::Batch
                 && let Some(batch) = &mut state.batch
             {
-                batch.running = false;
+                batch.queue.pause();
             }
             crate::client::render(&state);
         }
@@ -200,7 +200,7 @@ pub fn setup(state: Rc<RefCell<State>>) {
         input("batch-file").set_disabled(true);
         // Stop collecting cards as soon as a different file is selected.
         if let Some(batch) = &mut state.borrow_mut().batch {
-            batch.running = false;
+            batch.queue.pause();
         }
         spawn_local(async move {
             let result = read_file(&file, "sheet").await;
@@ -245,10 +245,8 @@ pub fn setup(state: Rc<RefCell<State>>) {
     let format_state = state.clone();
     let callback = Closure::<dyn FnMut()>::new(move || {
         let mut state = format_state.borrow_mut();
-        if let Some(batch) = &mut state.batch
-            && batch.assigned_count() == 0
-        {
-            batch.format = selected_format();
+        if let Some(batch) = &mut state.batch {
+            batch.queue.set_format(selected_format());
         }
         crate::client::render(&state);
     });
@@ -272,14 +270,14 @@ pub fn setup(state: Rc<RefCell<State>>) {
                 match action {
                     "batch-start" if ready => batch.resume(card.as_ref()),
                     "batch-pause" => {
-                        batch.running = false;
+                        batch.queue.pause();
                         batch.notice = "Paused. Press Start / resume when ready.".into();
                     }
                     "batch-skip" => batch.skip(),
                     "batch-undo" => batch.undo(),
                     "batch-download" => match download(batch, &filename) {
                         Ok(()) => {
-                            batch.dirty = false;
+                            batch.queue.downloaded();
                             batch.notice =
                                 "CSV downloaded. Keep this copy of your progress.".into();
                         }
@@ -293,7 +291,11 @@ pub fn setup(state: Rc<RefCell<State>>) {
     }
 
     let callback = Closure::<dyn FnMut(BeforeUnloadEvent)>::new(move |event: BeforeUnloadEvent| {
-        if state.borrow().batch.as_ref().is_some_and(|b| b.dirty)
+        if state
+            .borrow()
+            .batch
+            .as_ref()
+            .is_some_and(|b| b.queue.dirty())
             || crate::people_client::has_unsaved_results()
             || crate::designer_client::has_unsaved_changes()
         {
@@ -336,7 +338,11 @@ fn load(state: &RefCell<State>) {
 
 /// Swap in newly loaded people, unless that would lose unsaved assignments.
 pub fn replace_batch(state: &RefCell<State>, result: Result<Batch, String>, name: String) {
-    let discard = !state.borrow().batch.as_ref().is_some_and(|b| b.dirty)
+    let discard = !state
+        .borrow()
+        .batch
+        .as_ref()
+        .is_some_and(|b| b.queue.dirty())
         || result.is_err()
         || web_sys::window()
             .unwrap()

@@ -18,6 +18,7 @@ use sea_query::{
     QueryBuilder, Quote, QuotedBuilder, SelectInto, SelectStatement, SqlWriter, SubQueryStatement,
     TableRefBuilder, Value,
 };
+use vstd::prelude::*;
 
 #[derive(Clone, Copy, Default)]
 pub struct TSql;
@@ -27,6 +28,76 @@ pub fn sql(statement: &SelectStatement) -> String {
     statement.to_string(TSql)
 }
 
+verus! {
+
+/// Text as it goes between quotes: each quote in it doubled.
+spec fn escaped(text: Seq<char>) -> Seq<char>
+    decreases text.len(),
+{
+    if text.len() == 0 { Seq::empty() }
+    else if text[0] == '\'' { seq!['\'', '\''] + escaped(text.drop_first()) }
+    else { seq![text[0]] + escaped(text.drop_first()) }
+}
+
+fn escape(text: &str) -> (out: Vec<char>)
+    ensures out@ == escaped(text@),
+{
+    let all = crate::queue::chars(text);
+    let mut out = Vec::new();
+    let mut i = 0;
+    assert(all@.skip(0) =~= all@);
+    assert(out@ + escaped(all@) =~= escaped(all@));
+    while i < all.len()
+        invariant i <= all.len(), out@ + escaped(all@.skip(i as int)) == escaped(all@),
+        decreases all.len() - i,
+    {
+        let ghost (before, rest) = (out@, all@.skip(i as int));
+        assert(rest.drop_first() =~= all@.skip(i + 1));
+        if all[i] == '\'' { out.push('\''); }
+        out.push(all[i]);
+        assert(out@ + escaped(all@.skip(i + 1)) =~= before + escaped(rest));
+        i += 1;
+    }
+    assert(out@ =~= escaped(all@));
+    out
+}
+
+/// How SQL Server reads a literal, from after its opening quote: its text, and
+/// the SQL that follows. A quote ends it unless another comes straight after.
+spec fn literal(sql: Seq<char>) -> Option<(Seq<char>, Seq<char>)>
+    decreases sql.len(),
+{
+    if sql.len() == 0 { None }
+    else if sql[0] == '\'' && !(sql.len() > 1 && sql[1] == '\'') { Some((Seq::empty(), sql.skip(1))) }
+    else {
+        match literal(sql.skip(if sql[0] == '\'' { 2 } else { 1 })) {
+            Some((text, rest)) => Some((seq![sql[0]] + text, rest)),
+            None => None,
+        }
+    }
+}
+
+/// Whatever the text, SQL Server reads back exactly it, and the SQL after it is
+/// untouched: nothing in a name can end its literal and run as SQL.
+proof fn text_stays_in_its_quotes(text: Seq<char>, rest: Seq<char>)
+    requires rest.len() == 0 || rest[0] != '\'',
+    ensures literal(escaped(text) + seq!['\''] + rest) == Some((text, rest)),
+    decreases text.len(),
+{
+    let sql = escaped(text) + seq!['\''] + rest;
+    if text.len() == 0 {
+        assert(sql.skip(1) =~= rest);
+        assert(text =~= Seq::empty());
+    } else {
+        let tail = text.drop_first();
+        text_stays_in_its_quotes(tail, rest);
+        assert(sql.skip(if text[0] == '\'' { 2 } else { 1 }) =~= escaped(tail) + seq!['\''] + rest);
+        assert(seq![text[0]] + tail =~= text);
+    }
+}
+
+} // verus!
+
 impl QuotedBuilder for TSql {
     fn quote(&self) -> Quote {
         ('[', ']').into()
@@ -35,12 +106,8 @@ impl QuotedBuilder for TSql {
 
 impl EscapeBuilder for TSql {
     fn write_escaped(&self, buffer: &mut impl Write, string: &str) {
-        for c in string.chars() {
-            match c {
-                '\'' => buffer.write_str("''"),
-                c => buffer.write_char(c),
-            }
-            .unwrap()
+        for c in escape(string) {
+            buffer.write_char(c).unwrap();
         }
     }
 

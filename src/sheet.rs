@@ -132,18 +132,43 @@ fn simple(text: &str) -> String {
 /// more than one does, so a guess is never a coin toss.
 pub fn guess(headers: &[String], names: &[impl AsRef<str>]) -> Option<usize> {
     let names: Vec<String> = names.iter().map(|name| simple(name.as_ref())).collect();
-    let mut found = headers
+    let matches: Vec<bool> = headers
         .iter()
-        .enumerate()
-        .filter(|(_, header)| names.contains(&simple(header)))
-        .map(|(index, _)| index);
-    match (found.next(), found.next()) {
-        (Some(index), None) => Some(index),
-        _ => None,
-    }
+        .map(|header| names.contains(&simple(header)))
+        .collect();
+    only(&matches)
 }
 
 verus! {
+
+/// The one index that is true, or none if several are.
+fn only(matches: &[bool]) -> (out: Option<usize>)
+    ensures
+        forall|i: int| #![trigger matches@[i]] 0 <= i < matches.len()
+            ==> (out == Some(i as usize) <==> matches@[i]
+                && forall|j: int| 0 <= j < matches.len() && #[trigger] matches@[j] ==> j == i),
+        out matches Some(index) ==> index < matches.len(),
+{
+    let mut found: Option<usize> = None;
+    let mut i = 0;
+    while i < matches.len()
+        invariant
+            i <= matches.len(),
+            match found {
+                Some(index) => index < i && matches@[index as int]
+                    && forall|j: int| 0 <= j < i && #[trigger] matches@[j] ==> j == index,
+                None => forall|j: int| 0 <= j < i ==> !#[trigger] matches@[j],
+            },
+        decreases matches.len() - i,
+    {
+        if matches[i] {
+            if found.is_some() { return None; }
+            found = Some(i);
+        }
+        i += 1;
+    }
+    found
+}
 
 spec fn letters_of(index: nat) -> Seq<u8>
     decreases index,

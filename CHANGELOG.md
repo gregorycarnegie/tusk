@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.5-beta.1] - 2027-01-02
+
+A beta: the card queue has been reorganised around the proofs, and has not yet
+been tried on a real reader or Net2.
+
+### Added
+
+- Verus proofs of the whole card queue: taps, Net2's answers, skip, undo,
+  pause and format changes. Also of SQL text quoting, the purge cutoff date,
+  card hex and column guessing.
+
+### Fixed
+
+- A date with a plus sign, like `+1/02/2027`, is refused instead of guessed at.
+
 ## [0.7.4] - 2027-01-02
 
 ### Added
@@ -561,7 +576,8 @@ because each was a wrong assumption worth remembering:
   reports.
 - Tokens are assumed to be 4 to 8 bytes. Longer ones would be ignored.
 
-[Unreleased]: https://github.com/gregorycarnegie/tusk/compare/v0.7.4...HEAD
+[Unreleased]: https://github.com/gregorycarnegie/tusk/compare/v0.7.5-beta.1...HEAD
+[0.7.5-beta.1]: https://github.com/gregorycarnegie/tusk/compare/v0.7.4...v0.7.5-beta.1
 [0.7.4]: https://github.com/gregorycarnegie/tusk/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/gregorycarnegie/tusk/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/gregorycarnegie/tusk/compare/v0.7.1...v0.7.2

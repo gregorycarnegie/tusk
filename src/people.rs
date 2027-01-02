@@ -224,16 +224,19 @@ const MONTHS: [&str; 12] = [
 
 verus! {
 
-spec fn month_days(year: int, month: int) -> int {
+pub open spec fn month_days(year: int, month: int) -> int {
     let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
     if month == 2 && leap { 29 }
     else { seq![31int, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] }
 }
 
+pub open spec fn is_real(year: int, month: int, day: int) -> bool {
+    1900 <= year <= 9999 && 1 <= month <= 12 && 1 <= day <= month_days(year, month)
+}
+
 /// Whether the day is on the calendar, in a year Net2 could mean.
-fn real_date(year: u32, month: u32, day: u32) -> (out: bool)
-    ensures out == (1900 <= year <= 9999 && 1 <= month <= 12
-        && 1 <= day <= month_days(year as int, month as int)),
+pub(crate) fn real_date(year: u32, month: u32, day: u32) -> (out: bool)
+    ensures out == is_real(year as int, month as int, day as int),
 {
     let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
     let days = match month {
@@ -258,7 +261,11 @@ pub fn read_date(text: &str) -> Result<Option<String>, String> {
     // A workbook date with a time of day, from `sheet`.
     let date = text.split_once(' ').map_or(text, |(date, _)| date);
     let parts: Vec<&str> = date.split(['-', '/', '.']).collect();
-    let number = |part: &str| part.parse::<u32>().ok().filter(|_| part.len() <= 4);
+    let number = |part: &str| {
+        // Not `parse`, which also takes a plus sign.
+        let digits: Vec<char> = part.chars().collect();
+        crate::net2::number(&digits).filter(|_| digits.len() <= 4)
+    };
     let month = |part: &str| {
         number(part).or_else(|| {
             let lower = part.to_ascii_lowercase();
@@ -316,6 +323,7 @@ mod tests {
     #[case::year_out_of_range("0001-01-01")]
     #[case::no_separator("31 July 2027")]
     #[case::not_a_date("soon")]
+    #[case::plus_sign("+1/02/2027")]
     #[case::incomplete_month("2027-Ju-31")]
     fn dates_are_never_guessed(#[case] text: &str) {
         assert_that!(read_date(text), err(anything()));

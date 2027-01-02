@@ -416,7 +416,8 @@ repository subpath. Each push to `master` that passes is published to GitHub Pag
 | `src/main.rs` | Static HTML exporter |
 | `src/client.rs` | Browser controls and DOM updates |
 | `src/sheet.rs` | Reading CSV, TSV and workbooks, and guessing columns from headings |
-| `src/batch.rs` | Field preservation, assignment queue, and duplicate checks |
+| `src/queue.rs` | Assignment queue and duplicate checks, all proved |
+| `src/batch.rs` | Field preservation, and what the operator is told |
 | `src/batch_client.rs` | Batch upload, guided prompts, review, and download |
 | `src/net2.rs` | Net2 API errors and records, and portrait file rules |
 | `src/tsql.rs` | SQL Server dialect for sea-query, for Net2's `customquery` |

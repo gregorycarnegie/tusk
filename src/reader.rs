@@ -117,7 +117,7 @@ impl State {
         if tone != Tone::Ready
             && let Some(batch) = &mut self.batch
         {
-            batch.running = false;
+            batch.queue.pause();
         }
         (self.on_change)(self);
     }
@@ -132,7 +132,7 @@ impl State {
                 || self
                     .batch
                     .as_mut()
-                    .is_some_and(|batch| batch.take_signal(self.card.as_ref())))
+                    .is_some_and(|batch| batch.queue.take_signal(self.card.as_ref())))
     }
 
     pub fn show(&mut self, card: Option<Token>) {

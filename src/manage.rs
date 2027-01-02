@@ -6,6 +6,10 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use vstd::prelude::*;
 
+#[cfg(verus_only)]
+use crate::people::is_real;
+use crate::people::real_date;
+
 /// A year group's department: "Y12", "Year 12" or "year12", as its prefix
 /// and number. Anything else, "Yellow" or "Year 12 tutors", is not one.
 fn year_of(name: &str) -> Option<(&str, u8)> {
@@ -97,7 +101,37 @@ proof fn a_stopped_run_leaves_one_gap(lowest: u8, top: u8, vacant: u8, moves: Se
         =~= all_but(lowest as int, top as int, vacant - k));
 }
 
+/// The same day `years` ago, or 28 February when that was no leap year. Never a
+/// later day, which would purge someone too soon.
+fn years_before(year: u32, month: u32, day: u32, years: u32) -> (out: Option<(u32, u32, u32)>)
+    ensures
+        match out {
+            Some((y, m, d)) => y + years == year && is_real(y as int, m as int, d as int)
+                && m == month && (d == day || month == 2 && day == 29 && d == 28
+                    && !is_real(y as int, month as int, day as int)),
+            None => !is_real(year as int, month as int, day as int) || year - years < 1900,
+        },
+{
+    if years > year { return None; }
+    let then = year - years;
+    if real_date(then, month, day) {
+        Some((then, month, day))
+    } else if month == 2 && day == 29 && real_date(then, 2, 28) {
+        Some((then, 2, 28))
+    } else {
+        None
+    }
+}
+
 } // verus!
+
+/// People whose access ended before this date (`YYYY-MM-DD`) can be purged, to
+/// keep expired records for `years` from `today`, a year, month and day.
+pub fn purge_cutoff(today: [u32; 3], years: u32) -> Option<String> {
+    let [year, month, day] = today;
+    let (year, month, day) = years_before(year, month, day, years)?;
+    Some(format!("{year:04}-{month:02}-{day:02}"))
+}
 
 /// Moves every year group up by renaming its department, so each student
 /// keeps their department and nobody is moved one at a time. The top year
@@ -324,6 +358,19 @@ mod tests {
     const SCHOOL: [&str; 9] = [
         "Staff", "Y7", "Y8", "Y9", "Y10", "Y11", "Y12", "Y13", "Leavers",
     ];
+
+    #[rstest]
+    #[case::plain([2027, 1, 2], 7, Some("2020-01-02"))]
+    #[case::no_leap_day([2028, 2, 29], 1, Some("2027-02-28"))]
+    #[case::leap_day([2028, 2, 29], 4, Some("2024-02-29"))]
+    #[case::too_far([2027, 1, 2], 3000, None)]
+    fn a_purge_keeps_records_for_whole_years(
+        #[case] today: [u32; 3],
+        #[case] years: u32,
+        #[case] cutoff: Option<&str>,
+    ) {
+        assert_eq!(purge_cutoff(today, years).as_deref(), cutoff);
+    }
 
     #[test]
     fn every_year_moves_up_and_a_new_lowest_year_is_made() {
