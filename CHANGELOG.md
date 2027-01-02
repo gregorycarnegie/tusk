@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.3] - 2027-01-02
+
 ### Added
 
 - Verus proof that a card someone else in the batch already has is always
@@ -551,7 +553,8 @@ because each was a wrong assumption worth remembering:
   reports.
 - Tokens are assumed to be 4 to 8 bytes. Longer ones would be ignored.
 
-[Unreleased]: https://github.com/gregorycarnegie/tusk/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/gregorycarnegie/tusk/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/gregorycarnegie/tusk/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/gregorycarnegie/tusk/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/gregorycarnegie/tusk/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/gregorycarnegie/tusk/compare/v0.6.1...v0.7.0
