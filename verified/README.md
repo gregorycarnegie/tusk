@@ -63,7 +63,10 @@ In `src/`:
 | --- | --- |
 | `batch::next_waiting` | The first row still waiting: never one assigned, skipped, unsure or marked ineligible, and no waiting row is passed over. Marking kept and expired people ineligible is tested, not proved. |
 | `batch::holder` | Finds another row with the tapped card exactly when there is one, whether just assigned or already in the spreadsheet. Numbers match whatever their surrounding spaces or leading zeros, and hex whatever its case. |
-| `an_accepted_card_has_one_holder` | If no two people share a card, giving someone a card `holder` did not find keeps it that way. |
+| `batch::record` | An assignment or skip changes only that person's row, and adds them to the undo history. |
+| `batch::take_back`, `last_step` | Undo returns the last person recorded to waiting, with no card, and changes nobody else. It refuses when their card is saved in Net2. |
+| `undo_restores_the_rows` | Undoing what was just recorded gives back every row exactly as it was. |
+| `recording_is_sound`, `undoing_is_sound`, `no_cards_is_sound`, `a_refusal_is_sound` | Nobody else ever has a card that was handed out, not even as a number in the spreadsheet, after any sequence of assignments, skips, undos and Net2 refusals. This holds even if undo brings back a replaced number, and even if the spreadsheet itself has duplicates. |
 | `net2::number` | Reads exactly the digit strings that fit a `u32`, without overflow. |
 | `net2::user_id` | Reads exactly the digit strings with no leading zero that fit an `i32`. |
 | `a_user_id_has_one_name` | Two different portrait names never give the same user ID. |
@@ -88,7 +91,7 @@ following status:
 | Code | Status |
 | --- | --- |
 | `src/protocol.rs`, `src/token.rs` | Call the proved implementations; wrappers, opcode constants and hex formatting are tested Rust outside the proof boundary. |
-| `src/batch.rs` | Who is next and which cards are duplicates are proved. Recording the assignment, undo and write-confirmation behavior have tests, not formal proofs. |
+| `src/batch.rs` | Who is next, which cards are duplicates, recording an assignment or skip, and undo are proved. The `Batch` methods that call these in order, including holding the queue still while Net2 answers, have tests, not formal proofs. So do notices, pausing and export. |
 | `src/people.rs`, `src/manage.rs`, `src/net2.rs` | The functions above are proved. Splitting date text, finding year groups, record updates and API parsing have tests, not formal proofs. |
 | `src/net2_image.rs` | Differencing is proved. LZW, the TIFF layout and image IDs have tests. |
 | `src/lsystem.rs`, `src/card_*.rs`, `src/designer_*.rs` | Floating-point drawing and the card designer are outside the proofs. |
@@ -105,9 +108,9 @@ behavior are not proved.
 
 ## Validation on 2 January 2027
 
-- Verus, with `--no-cheating`: **49 verified, 0 errors** in `src/` and
+- Verus, with `--no-cheating`: **57 verified, 0 errors** in `src/` and
   **20 verified, 0 errors** in this crate. `vstd`: **2357 verified, 0 errors**.
-- Host tests: **182 library tests and 1 site test passed**. Browser tests:
+- Host tests: **183 library tests and 1 site test passed**. Browser tests:
   **12 passed** in headless Chrome.
 - Bugs planted in the proved functions in `src/` each made verification fail.
 

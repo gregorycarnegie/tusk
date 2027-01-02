@@ -263,24 +263,170 @@ fn holder(rows: &[Row], index: usize, token: &Token, column: usize, format: Form
     None
 }
 
+impl Row {
+    /// This person given a card, or skipped.
+    spec fn taking(self, card: Option<Token>) -> Row {
+        Row { assigned: card, skipped: card is None, ..self }
+    }
+
+    spec fn returned(self) -> Row {
+        Row { assigned: None, skipped: false, ..self }
+    }
+}
+
+/// Nobody else has a card that was handed out, not even in the spreadsheet.
 spec fn one_holder_each(rows: Seq<Row>, column: int, format: Format) -> bool {
-    forall|i: int, j: int| 0 <= i < j < rows.len() && (#[trigger] rows[i]).card(column, format) is Some
+    forall|i: int, j: int| 0 <= i < rows.len() && 0 <= j < rows.len() && i != j
+        && (#[trigger] rows[i]).assigned is Some
         ==> rows[i].card(column, format) != (#[trigger] rows[j]).card(column, format)
 }
 
-/// Giving someone a card `holder` did not refuse never leaves two people with
-/// the same card.
-proof fn an_accepted_card_has_one_holder(
-    rows: Seq<Row>, index: int, given: Row, token: Token, column: int, format: Format,
+/// `one_holder_each` now, and after each undo back to the start. With `replace`
+/// an undo brings back a spreadsheet number that may since have been handed out,
+/// so the present rows alone are not enough.
+spec fn sound(rows: Seq<Row>, history: Seq<usize>, column: int, format: Format) -> bool
+    decreases history.len(),
+{
+    one_holder_each(rows, column, format) && (history.len() > 0 ==> {
+        let last = history.last() as int;
+        last < rows.len()
+            && sound(rows.update(last, rows[last].returned()), history.drop_last(), column, format)
+    })
+}
+
+/// Give the person a card, or skip them if there is none.
+fn record(
+    rows: &mut [Row], history: &mut Vec<usize>, index: usize, card: Option<Token>,
+)
+    ensures
+        index < old(rows).len() ==> final(rows)@ == old(rows)@.update(index as int, old(rows)@[index as int].taking(card))
+            && final(history)@ == old(history)@.push(index),
+        index >= old(rows).len() ==> final(rows)@ == old(rows)@ && final(history)@ == old(history)@,
+{
+    if index < rows.len() {
+        rows[index].skipped = card.is_none();
+        rows[index].assigned = card;
+        history.push(index);
+    }
+}
+
+/// The person the last assignment or skip was for, if it can be undone. A card
+/// saved to Net2 (`direct`) can only be removed there.
+fn last_step(rows: &[Row], history: &[usize], direct: bool) -> (out: Option<usize>)
+    ensures
+        out == if history.len() > 0 && history@.last() < rows.len()
+            && !(direct && rows@[history@.last() as int].assigned is Some)
+        { Some(history@.last()) } else { None },
+{
+    if history.is_empty() { return None; }
+    let index = history[history.len() - 1];
+    if index < rows.len() && !(direct && rows[index].assigned.is_some()) { Some(index) } else { None }
+}
+
+/// Undo the last assignment or skip: who it was for, and whether they had a card.
+fn take_back(rows: &mut [Row], history: &mut Vec<usize>, direct: bool) -> (out: Option<(usize, bool)>)
+    ensures
+        match out {
+            Some((index, had_card)) => old(history).len() > 0 && index == old(history)@.last()
+                && index < old(rows).len()
+                && had_card == (old(rows)@[index as int].assigned is Some)
+                && !(direct && had_card)
+                && final(rows)@ == old(rows)@.update(index as int, old(rows)@[index as int].returned())
+                && final(history)@ == old(history)@.drop_last(),
+            None => final(rows)@ == old(rows)@ && final(history)@ == old(history)@
+                && (old(history).len() == 0 || old(history)@.last() >= old(rows).len()
+                    || direct && old(rows)@[old(history)@.last() as int].assigned is Some),
+        },
+{
+    match last_step(rows, history.as_slice(), direct) {
+        None => None,
+        Some(index) => {
+            history.pop();
+            assert(history@ =~= old(history)@.drop_last());
+            let had_card = rows[index].assigned.is_some();
+            rows[index].assigned = None;
+            rows[index].skipped = false;
+            Some((index, had_card))
+        }
+    }
+}
+
+/// Undoing what was just recorded restores every row exactly.
+proof fn undo_restores_the_rows(rows: Seq<Row>, index: int, card: Option<Token>)
+    requires 0 <= index < rows.len(), rows[index].waits(),
+    ensures ({
+        let after = rows.update(index, rows[index].taking(card));
+        after.update(index, after[index].returned()) == rows
+    }),
+{
+    assert(rows.update(index, rows[index].taking(card)).update(index, rows[index]) =~= rows);
+}
+
+/// Giving the next person a card `holder` did not find, or skipping them, leaves
+/// every handed-out card with one holder, now and after any undos.
+proof fn recording_is_sound(
+    rows: Seq<Row>, history: Seq<usize>, index: usize, card: Option<Token>, column: int, format: Format,
 )
     requires
-        0 <= index < rows.len(),
-        one_holder_each(rows, column, format),
-        forall|i: int| 0 <= i < rows.len() && i != index
-            ==> !(#[trigger] rows[i]).holds(token, column, format),
-        given.assigned == Some(token),
-    ensures one_holder_each(rows.update(index, given), column, format),
+        sound(rows, history, column, format),
+        index < rows.len(),
+        rows[index as int].waits(),
+        card is Some ==> forall|i: int| 0 <= i < rows.len() && i != index
+            ==> !(#[trigger] rows[i]).holds(card->0, column, format),
+    ensures
+        sound(rows.update(index as int, rows[index as int].taking(card)), history.push(index), column, format),
 {
+    undo_restores_the_rows(rows, index as int, card);
+    assert(history.push(index).drop_last() =~= history);
+}
+
+/// Undoing any number of steps does too.
+proof fn undoing_is_sound(rows: Seq<Row>, history: Seq<usize>, column: int, format: Format)
+    requires sound(rows, history, column, format), history.len() > 0,
+    ensures ({
+        let last = history.last() as int;
+        sound(rows.update(last, rows[last].returned()), history.drop_last(), column, format)
+    }),
+{
+}
+
+/// A queue is sound before its first card, whatever the spreadsheet says and
+/// whichever format is then picked.
+proof fn no_cards_is_sound(rows: Seq<Row>, history: Seq<usize>, column: int, format: Format)
+    requires
+        forall|i: int| 0 <= i < rows.len() ==> (#[trigger] rows[i]).assigned is None,
+        forall|i: int| 0 <= i < history.len() ==> (#[trigger] history[i]) < rows.len(),
+    ensures sound(rows, history, column, format),
+    decreases history.len(),
+{
+    if history.len() > 0 {
+        let last = history.last() as int;
+        no_cards_is_sound(rows.update(last, rows[last].returned()), history.drop_last(), column, format);
+    }
+}
+
+/// Net2 refusing a card changes only flags, which keeps the queue sound.
+proof fn a_refusal_is_sound(before: Seq<Row>, after: Seq<Row>, history: Seq<usize>, column: int, format: Format)
+    requires
+        sound(before, history, column, format),
+        before.len() == after.len(),
+        forall|i: int| 0 <= i < before.len() ==> (#[trigger] after[i]).fields == before[i].fields
+            && after[i].assigned == before[i].assigned,
+    ensures sound(after, history, column, format),
+    decreases history.len(),
+{
+    assert forall|i: int, j: int| 0 <= i < after.len() && 0 <= j < after.len() && i != j
+        && (#[trigger] after[i]).assigned is Some
+        implies after[i].card(column, format) != (#[trigger] after[j]).card(column, format) by {
+        assert(before[i].card(column, format) != before[j].card(column, format));
+    }
+    if history.len() > 0 {
+        let last = history.last() as int;
+        a_refusal_is_sound(
+            before.update(last, before[last].returned()), after.update(last, after[last].returned()),
+            history.drop_last(), column, format,
+        );
+    }
 }
 
 } // verus!
@@ -478,12 +624,9 @@ impl Batch {
         signals
     }
 
-    /// A card saved to Net2 can only be removed in Net2.
     pub fn can_undo(&self) -> bool {
         self.sending.is_none()
-            && self.history.last().is_some_and(|&index| {
-                self.net2_ids.is_none() || self.rows[index].assigned.is_none()
-            })
+            && last_step(&self.rows, &self.history, self.net2_ids.is_some()).is_some()
     }
 
     pub fn resume(&mut self, card: Option<&Token>) {
@@ -535,8 +678,7 @@ impl Batch {
         let value = self.format.value(&token);
         // Net2 may answer after the card has been lifted.
         self.signal = (self.last_seen.as_ref() == Some(&token.hex)).then(|| token.hex.clone());
-        self.rows[index].assigned = Some(token);
-        self.history.push(index);
+        record(&mut self.rows, &mut self.history, index, Some(token));
         self.notice = format!(
             "{} {value} to {}. Remove this card before the next tap.",
             if self.net2_ids.is_some() {
@@ -584,8 +726,7 @@ impl Batch {
             return;
         }
         if let Some(index) = self.current() {
-            self.rows[index].skipped = true;
-            self.history.push(index);
+            record(&mut self.rows, &mut self.history, index, None);
             // Nothing is lost by leaving a direct queue: Net2 already has it.
             self.dirty |= self.net2_ids.is_none();
             self.notice = format!(
@@ -599,16 +740,16 @@ impl Batch {
     }
 
     pub fn undo(&mut self) {
-        if !self.can_undo() {
+        if self.sending.is_some() {
             return;
         }
-        if let Some(index) = self.history.pop() {
-            if self.rows[index].assigned.take().is_some() {
+        let direct = self.net2_ids.is_some();
+        if let Some((index, had_card)) = take_back(&mut self.rows, &mut self.history, direct) {
+            if had_card {
                 self.signal = None;
             }
-            self.rows[index].skipped = false;
             self.running = false;
-            self.dirty |= self.net2_ids.is_none();
+            self.dirty |= !direct;
             self.notice = format!(
                 "Returned to {}. Press Start / resume when ready.",
                 self.name(index)
@@ -877,6 +1018,21 @@ Poe,Jim,
         batch.skip();
         batch.skip();
         assert!(!batch.running, "nobody left to tap for");
+    }
+
+    #[test]
+    fn undo_gives_back_a_replaced_number_only_after_its_new_holder_loses_it() {
+        let csv = b"Surname,First name,Card Number\nDoe,Jane,1\nRoe,John,2\n";
+        let mut batch = parse(csv, true, Format::Decimal).unwrap();
+        batch.resume(None);
+        batch.observe(Some(&card(5)));
+        batch.observe(Some(&card(1))); // Jane's old card, now John's.
+        assert_eq!((batch.value(0), batch.value(1)), ("5".into(), "1".into()));
+        batch.undo();
+        assert_eq!((batch.value(0), batch.value(1)), ("5".into(), "2".into()));
+        batch.undo();
+        assert_eq!((batch.value(0), batch.value(1)), ("1".into(), "2".into()));
+        assert!(!batch.can_undo());
     }
 
     #[test]

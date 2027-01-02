@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Verus proofs that assigning, skipping and undoing change only the right
+  person, and that a card handed out never belongs to anyone else, whatever
+  is undone.
+
 ## [0.7.3] - 2027-01-02
 
 ### Added
