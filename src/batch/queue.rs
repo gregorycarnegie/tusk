@@ -4,7 +4,7 @@
 //! nothing but `ok`, which `new` starts with and every method keeps.
 // Verus cannot see through a closure.
 #![allow(clippy::manual_map)]
-use crate::{net2, token::Token};
+use crate::{net2, reader::token::Token};
 use vstd::prelude::*;
 
 verus! {

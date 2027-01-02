@@ -6,11 +6,11 @@ use js_sys::{Array, Uint8Array};
 use wasm_bindgen::JsCast;
 use web_sys::{Blob, BlobPropertyBag, Document, Element, HtmlImageElement, Url};
 
-use crate::card_art::{self, Shape};
-use crate::card_corners::{Corners, PATCH_NAMES};
-use crate::card_fields::{self, CardField};
-use crate::card_xml;
-use crate::net2_image;
+use crate::designer::art::{self, Shape};
+use crate::designer::corners::{Corners, PATCH_NAMES};
+use crate::designer::fields::{self, CardField};
+use crate::designer::net2_image;
+use crate::designer::xml;
 
 pub const MAX_XML_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
@@ -208,11 +208,11 @@ impl Layer {
     pub fn live_field(&self) -> Option<&'static CardField> {
         let field = self.get("LiveField");
         let format = self.get("LiveFormat");
-        card_fields::all().find(|entry| field == entry.binding && format == entry.format)
+        fields::all().find(|entry| field == entry.binding && format == entry.format)
     }
 
     pub fn set_live_key(&self, key: &str) {
-        if let Some(entry) = card_fields::all().find(|entry| entry.key == key) {
+        if let Some(entry) = fields::all().find(|entry| entry.key == key) {
             self.set("LiveField", entry.binding);
             self.set("LabelId", entry.label_id);
             self.set(
@@ -288,7 +288,7 @@ impl PreviewImage {
         // Tusk's Net2 exports hold TIFFs, which browsers cannot show: preview them as PNG.
         if let Some((width, height, rgba)) = net2_image::decode_tiff(&bytes) {
             Self::check_size(width as usize, height as usize)?;
-            let url = card_art::png_url(width, height, &rgba)?;
+            let url = art::png_url(width, height, &rgba)?;
             return Ok(Self {
                 url,
                 mime: "image/tiff",
@@ -411,7 +411,7 @@ impl Template {
         if bytes.len() > MAX_XML_BYTES {
             return Err("Use an XML file no larger than 32 MB.".into());
         }
-        let doc = card_xml::parse(bytes)?;
+        let doc = xml::parse(bytes)?;
         let root = doc.document_element().ok_or("The XML template is empty.")?;
         if root.tag_name() != "CardDocument"
             || root.get_attribute("UnitType").as_deref() != Some("mm")
@@ -452,21 +452,21 @@ impl Template {
             .map(Layer)
             .filter(Layer::is_fractal)
         {
-            card_art::validate_fractal(card_art::FRACTAL_FIELDS.map(|name| layer.art(name)))
+            art::validate_fractal(art::FRACTAL_FIELDS.map(|name| layer.art(name)))
                 .map_err(|error| format!("Invalid fractal in this design. {error}"))?;
         }
         // Net2 draws a two-colour shape as a gradient: edit it as Tusk's linear fill.
         for layer in children(&template.items).map(Layer).filter(|layer| {
             layer.is_shape()
                 && !layer.is_fractal()
-                && layer.art(card_art::FILL).is_empty()
-                && card_art::argb(&layer.get("ForeColour"), 0) != 0
-                && card_art::argb(&layer.get("BackColour"), 0) != 0
+                && layer.art(art::FILL).is_empty()
+                && art::argb(&layer.get("ForeColour"), 0) != 0
+                && art::argb(&layer.get("BackColour"), 0) != 0
         }) {
-            layer.set_art(card_art::FILL, "linear");
-            layer.set_art(card_art::SECONDARY, &layer.get("BackColour"));
+            layer.set_art(art::FILL, "linear");
+            layer.set_art(art::SECONDARY, &layer.get("BackColour"));
             if layer.get("GradientFill") == "Top_Bottom" {
-                layer.set_art(card_art::DIRECTION, "90");
+                layer.set_art(art::DIRECTION, "90");
             }
         }
         if project.is_some() {
@@ -548,7 +548,7 @@ impl Template {
     }
 
     fn needs_png(&self, layer: &Layer) -> bool {
-        if card_art::has_effects(layer) {
+        if art::has_effects(layer) {
             return true;
         }
         let id = layer.get("ImageId");
@@ -562,13 +562,11 @@ impl Template {
     /// Net2 export would flatten artwork or drop Tusk-only settings.
     pub fn loses_tusk_data(&self) -> bool {
         children(&self.items).map(Layer).any(|layer| {
-            let native = card_art::native_gradient(&layer).is_some() && layer.is_shape();
+            let native = art::native_gradient(&layer).is_some() && layer.is_shape();
             self.needs_png(&layer)
-                || card_art::ATTRIBUTES.iter().any(|name| {
+                || art::ATTRIBUTES.iter().any(|name| {
                     layer.0.has_attribute(name)
-                        && !(native
-                            && [card_art::FILL, card_art::SECONDARY, card_art::DIRECTION]
-                                .contains(name))
+                        && !(native && [art::FILL, art::SECONDARY, art::DIRECTION].contains(name))
                 })
         })
     }
@@ -708,7 +706,7 @@ impl Template {
                     && !layer.get("ShapeType").is_empty()
                     && Shape::parse(&layer.get("ShapeType")).is_none())
                 || (!matches!(layer.get("BorderSize").as_str(), "" | "0")
-                    && card_art::outline(&layer).is_none())
+                    && art::outline(&layer).is_none())
                 || !matches!(
                     layer.get("ImageFill").as_str(),
                     "" | "Fit" | "Stretch" | "Cover"
@@ -726,10 +724,7 @@ impl Template {
                     layer_kind != Kind::Card && (layer_kind == Kind::Blank) == kind
                 })
                 .filter_map(|layer| {
-                    Some(card_art::rotated_bounds(
-                        layer.bounds()?,
-                        card_art::rotation(&layer),
-                    ))
+                    Some(art::rotated_bounds(layer.bounds()?, art::rotation(&layer)))
                 })
         };
         bounds(true).any(|[x, y, w, h]| {
@@ -789,9 +784,8 @@ impl Template {
                     // No image ID: Net2's one-colour mode. " " would show its empty-image cross.
                     layer.set("ImageId", "");
                     if layer.is_fractal() {
-                        for (name, value) in card_art::FRACTAL_FIELDS
-                            .into_iter()
-                            .zip(card_art::FRACTAL_DEFAULTS)
+                        for (name, value) in
+                            art::FRACTAL_FIELDS.into_iter().zip(art::FRACTAL_DEFAULTS)
                         {
                             layer.set_art(name, value);
                         }
@@ -924,7 +918,7 @@ impl Template {
     }
 
     fn write(&self) -> Result<Vec<u8>, String> {
-        let bytes = card_xml::write(&self.doc.document_element().unwrap())?;
+        let bytes = xml::write(&self.doc.document_element().unwrap())?;
         if bytes.len() > MAX_XML_BYTES {
             return Err("The file would exceed 32 MB. Use smaller images.".into());
         }
@@ -1004,7 +998,7 @@ impl Template {
         } else {
             [x, y, w, h]
         };
-        let [left, top, w, h] = card_art::rotated_bounds(bounds, card_art::rotation(layer));
+        let [left, top, w, h] = art::rotated_bounds(bounds, art::rotation(layer));
         let (right, bottom) = ((left + w).min(width), (top + h).min(height));
         let (left, top) = (left.max(0.0), top.max(0.0));
         let area = [left, top, right - left, bottom - top];
@@ -1028,7 +1022,7 @@ impl Template {
         };
         let corners = self.corners(layer);
         let (pixel_width, pixel_height, rgba) =
-            card_art::rasterize(layer, bounds, area, image.as_ref(), corners)?;
+            art::rasterize(layer, bounds, area, image.as_ref(), corners)?;
         let tiff = net2_image::tiff(pixel_width, pixel_height, &rgba);
         let name = net2_image::ascii_name(&format!("Tusk artwork {}", layer.label()));
         let id = net2_image::image_id(&tiff, &name);
@@ -1083,7 +1077,7 @@ impl Template {
                 continue;
             }
             let (width, height, rgba) =
-                card_art::image_pixels(&preview.decode().await?, card_art::MAX_EXPORT_PIXELS)?;
+                art::image_pixels(&preview.decode().await?, art::MAX_EXPORT_PIXELS)?;
             let tiff = net2_image::tiff(width, height, &rgba);
             let name = net2_image::ascii_name(&name);
             let id = net2_image::image_id(&tiff, &name);
@@ -1125,18 +1119,18 @@ impl Template {
             } else if layer.is_shape() {
                 // Net2 fills with one colour when BackColour is 0, else a gradient to it.
                 layer.set("ImageId", "");
-                match card_art::native_gradient(&layer) {
+                match art::native_gradient(&layer) {
                     Some(direction) => {
-                        let second = card_art::argb(&layer.art(card_art::SECONDARY), 0xff2070b0);
+                        let second = art::argb(&layer.art(art::SECONDARY), 0xff2070b0);
                         layer.set("BackColour", &(second as i32).to_string());
                         layer.set("GradientFill", direction);
                     }
                     None => layer.set("BackColour", "0"),
                 }
             }
-            for name in card_art::ATTRIBUTES
+            for name in art::ATTRIBUTES
                 .into_iter()
-                .chain(card_art::FRACTAL_FIELDS)
+                .chain(art::FRACTAL_FIELDS)
                 .chain([PROJECT_CORNERS])
             {
                 layer.set_art(name, "");

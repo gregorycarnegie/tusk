@@ -1,7 +1,14 @@
 //! The Net2 Local API without the browser: server URLs, error messages, the
-//! JSON records Tusk reads, and the portrait file rules. `net2_client` makes
+//! JSON records Tusk reads, and the portrait file rules. `client` makes
 //! the requests. Net2's nginx answers CORS for any origin, so the page talks
 //! to it directly and no Tusk server is needed.
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod client;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod portraits;
+pub mod tsql;
+
 use sea_query::{Expr, JoinType, Order, Query};
 use serde_json::Value;
 use vstd::prelude::*;
@@ -349,7 +356,7 @@ pub fn owner_query(card: u32) -> String {
         )
         .and_where(Expr::col(("c", "CardNumber")).eq(card))
         .order_by(("c", "LostCard"), Order::Asc);
-    crate::tsql::sql(&query)
+    crate::net2::tsql::sql(&query)
 }
 
 /// When and where a person last used a card, from Net2's own tables.
@@ -361,7 +368,7 @@ pub fn last_access_query(user: i32) -> String {
         .from(("sdk", "UsersEx"))
         .and_where(Expr::col("UserID").eq(user))
         .to_owned();
-    crate::tsql::sql(&query)
+    crate::net2::tsql::sql(&query)
 }
 
 /// What Net2 knows about a card, in one line.

@@ -7,12 +7,12 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlButtonElement, HtmlSelectElement};
 
 use crate::{
-    card_design::{MAX_IMAGE_BYTES, PreviewImage},
-    card_fields::{self, CardField, Source},
     client::{element, on_click},
-    designer_client::draw_preview,
+    designer::client::draw_preview,
+    designer::design::{MAX_IMAGE_BYTES, PreviewImage},
+    designer::fields::{self, CardField, Source},
+    net2::client::{call, fill, user_image},
     net2::{User, field, read_named, read_user, read_users, text},
-    net2_client::{call, fill, user_image},
     reader::State,
 };
 
@@ -179,7 +179,7 @@ fn live_person(body: &str, id: i32) -> Result<Person, String> {
     let profile: Value = serde_json::from_str(body).unwrap();
     Ok(Person {
         user,
-        fields: card_fields::all()
+        fields: fields::all()
             .filter_map(|entry| Some((entry.key, profile_value(&profile, entry.source)?)))
             .collect(),
         access_level_id: field(&profile, "doorAccessPermissionSet").and_then(first_access_level),

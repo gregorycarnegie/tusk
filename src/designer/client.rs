@@ -18,15 +18,15 @@ use web_sys::{
 };
 
 use crate::{
-    batch_client::{save_file, stem},
-    card_art::{self, Fill, Shape, argb, colour, font_family, font_size},
-    card_corners::{CornerStyle, Corners, DEFAULT_SIZE},
-    card_design::{
+    batch::client::{save_file, stem},
+    client::{element, on_click},
+    designer::art::{self, Fill, Shape, argb, colour, font_family, font_size},
+    designer::corners::{CornerStyle, Corners, DEFAULT_SIZE},
+    designer::design::{
         BOUNDS, Kind, Layer, MAX_IMAGE_BYTES, MAX_LAYERS, MAX_SIZE, MAX_XML_BYTES, MIN_SIZE,
         PreviewImage, Template,
     },
-    card_tools::{self, FONT_SIZES, TOOLS},
-    client::{element, on_click},
+    designer::tools::{self, FONT_SIZES, TOOLS},
 };
 
 const BOUND_INPUTS: [&str; 4] = [
@@ -49,16 +49,16 @@ const SAMPLE_INPUTS: [&str; 4] = [
     "designer-personnel",
 ];
 const ART_NUMBERS: [(&str, &str, f64, f64, f64); 4] = [
-    ("designer-rotation", card_art::ANGLE, -360.0, 360.0, 0.0),
-    ("designer-clip-inset", card_art::INSET, 0.0, 49.0, 0.0),
+    ("designer-rotation", art::ANGLE, -360.0, 360.0, 0.0),
+    ("designer-clip-inset", art::INSET, 0.0, 49.0, 0.0),
     (
         "designer-gradient-direction",
-        card_art::DIRECTION,
+        art::DIRECTION,
         -360.0,
         360.0,
         0.0,
     ),
-    ("designer-pattern-size", card_art::TILE, 0.5, 50.0, 4.0),
+    ("designer-pattern-size", art::TILE, 0.5, 50.0, 4.0),
 ];
 const FRACTAL_INPUTS: [&str; 6] = [
     "designer-fractal-axiom",
@@ -291,7 +291,7 @@ fn place_drag_layer(index: u32, bounds: [f64; 4], dimensions: (f64, f64)) {
 }
 
 fn orient(node: &HtmlElement, layer: &Layer) {
-    let angle = card_art::rotation(layer);
+    let angle = art::rotation(layer);
     let transform = if angle == 0.0 {
         String::new()
     } else {
@@ -301,7 +301,7 @@ fn orient(node: &HtmlElement, layer: &Layer) {
 }
 
 fn clip_layer(node: &HtmlElement, layer: &Layer) {
-    if let Some((shape, inset)) = card_art::clip(layer) {
+    if let Some((shape, inset)) = art::clip(layer) {
         style(node, "clip-path", &shape.css(inset));
     }
 }
@@ -452,18 +452,16 @@ fn kind_name(key: &str) -> &'static str {
 
 fn layer_icon(layer: &Layer) -> &'static str {
     match layer.kind() {
-        Kind::Card => card_tools::CARD,
-        Kind::Text => card_tools::TEXT,
-        Kind::LiveText => card_tools::LIVE_TEXT,
-        Kind::Photo => card_tools::PHOTO,
-        Kind::Blank => card_tools::BLANK,
-        Kind::Image if layer.is_fractal() => card_tools::FRACTAL,
-        Kind::Image if layer.is_shape() && layer.get("ShapeType") == "Ellipse" => {
-            card_tools::ELLIPSE
-        }
-        Kind::Image if layer.is_shape() => card_tools::RECTANGLE,
-        Kind::Image => card_tools::IMAGE,
-        Kind::Unsupported => card_tools::UNSUPPORTED,
+        Kind::Card => tools::CARD,
+        Kind::Text => tools::TEXT,
+        Kind::LiveText => tools::LIVE_TEXT,
+        Kind::Photo => tools::PHOTO,
+        Kind::Blank => tools::BLANK,
+        Kind::Image if layer.is_fractal() => tools::FRACTAL,
+        Kind::Image if layer.is_shape() && layer.get("ShapeType") == "Ellipse" => tools::ELLIPSE,
+        Kind::Image if layer.is_shape() => tools::RECTANGLE,
+        Kind::Image => tools::IMAGE,
+        Kind::Unsupported => tools::UNSUPPORTED,
     }
 }
 
@@ -832,7 +830,7 @@ impl Editor {
             }
             let icon = html("span");
             icon.set_class_name("designer-layer-icon");
-            icon.set_inner_html(&card_tools::svg(layer_icon(&layer)));
+            icon.set_inner_html(&tools::svg(layer_icon(&layer)));
             let name = html("span");
             name.set_class_name("designer-layer-name");
             let label = layer.label();
@@ -855,10 +853,10 @@ impl Editor {
                 ] {
                     lock.set_attribute(name, value).unwrap();
                 }
-                lock.set_inner_html(&card_tools::svg(if locked {
-                    card_tools::LOCKED
+                lock.set_inner_html(&tools::svg(if locked {
+                    tools::LOCKED
                 } else {
-                    card_tools::UNLOCKED
+                    tools::UNLOCKED
                 }));
                 row.append_child(&lock).unwrap();
             }
@@ -922,7 +920,7 @@ impl Editor {
         element("designer-alignment")
             .set_attribute("aria-label", &format!("Align to {target}"))
             .unwrap();
-        for (_, id, title, _) in card_tools::ALIGN {
+        for (_, id, title, _) in tools::ALIGN {
             element(id).set_title(&format!("{title} to {target}"));
             disabled(id, !can_align);
         }
@@ -1037,7 +1035,7 @@ impl Editor {
         self.render_art_controls(&layer, locked);
         element("designer-fractal-option").set_hidden(!fractal);
         if fractal {
-            for (id, name) in FRACTAL_INPUTS.into_iter().zip(card_art::FRACTAL_FIELDS) {
+            for (id, name) in FRACTAL_INPUTS.into_iter().zip(art::FRACTAL_FIELDS) {
                 if id == "designer-fractal-rules" {
                     let field = fractal_rules();
                     field.set_value(&layer.art(name));
@@ -1049,27 +1047,27 @@ impl Editor {
                 }
             }
             disabled("designer-fractal-apply", locked);
-            let current = card_art::FRACTAL_FIELDS.map(|name| layer.art(name));
-            let recipe = card_tools::FRACTAL_RECIPES
+            let current = art::FRACTAL_FIELDS.map(|name| layer.art(name));
+            let recipe = tools::FRACTAL_RECIPES
                 .iter()
                 .find(|(_, fields)| fields.iter().zip(&current).all(|(a, b)| a == b))
                 .map_or("", |(name, _)| name);
             let picker = select("designer-fractal-recipe");
             picker.set_value(recipe);
             picker.set_disabled(locked);
-            element("designer-fractal-fill-option").set_hidden(!card_art::fractal_encloses(&layer));
+            element("designer-fractal-fill-option").set_hidden(!art::fractal_encloses(&layer));
             let fill = select("designer-fractal-fill");
-            fill.set_value(&layer.art(card_art::FILL_RULE));
+            fill.set_value(&layer.art(art::FILL_RULE));
             fill.set_disabled(locked);
         }
     }
 
     fn render_art_controls(&self, layer: &Layer, locked: bool) {
-        let transform = card_art::can_transform(layer);
-        let has_clip = card_art::clip(layer).is_some();
+        let transform = art::can_transform(layer);
+        let has_clip = art::clip(layer).is_some();
         let fractal_fill = layer.is_fractal()
-            && !layer.art(card_art::FILL_RULE).is_empty()
-            && card_art::fractal_encloses(layer);
+            && !layer.art(art::FILL_RULE).is_empty()
+            && art::fractal_encloses(layer);
         let can_fill =
             layer.kind() == Kind::Card || (layer.is_shape() && !layer.is_fractal()) || fractal_fill;
         let fill = Fill::of(layer);
@@ -1106,12 +1104,12 @@ impl Editor {
         }
         for (id, property, low, high, default) in ART_NUMBERS {
             let field = input(id);
-            field.set_value(&card_art::number(layer, property, low..=high, default).to_string());
+            field.set_value(&art::number(layer, property, low..=high, default).to_string());
             field.set_disabled(locked);
         }
         for (id, property) in [
-            ("designer-clip", card_art::CLIP),
-            ("designer-art-fill", card_art::FILL),
+            ("designer-clip", art::CLIP),
+            ("designer-art-fill", art::FILL),
         ] {
             let field = select(id);
             field.set_value(&layer.art(property));
@@ -1120,7 +1118,7 @@ impl Editor {
         let second = input("designer-secondary-color");
         second.set_value(&format!(
             "#{:06x}",
-            argb(&layer.art(card_art::SECONDARY), 0xff2070b0) & 0xffffff
+            argb(&layer.art(art::SECONDARY), 0xff2070b0) & 0xffffff
         ));
         second.set_disabled(locked);
         let (width, height) = self.template.dimensions();
@@ -1150,7 +1148,7 @@ impl Editor {
         element("designer-size").set_text_content(Some(&format!("{width} × {height} mm")));
         let [sample_first, sample_last, sample_position, sample_personnel] =
             SAMPLE_INPUTS.map(|id| input(id).value());
-        let (live, person) = crate::designer_live::current();
+        let (live, person) = crate::designer::live::current();
         let portrait = if live {
             person.as_ref().and_then(|person| person.portrait.as_ref())
         } else {
@@ -1206,8 +1204,8 @@ impl Editor {
                     None => layer.get("Text"),
                 };
                 if kind == Kind::Text
-                    && card_art::has_effects(&layer)
-                    && let Ok(canvas) = card_art::preview(&layer, w, h, scale)
+                    && art::has_effects(&layer)
+                    && let Ok(canvas) = art::preview(&layer, w, h, scale)
                 {
                     canvas.set_text_content(Some(&preview));
                     node.append_child(&canvas).unwrap();
@@ -1225,7 +1223,7 @@ impl Editor {
                 };
                 let painted = (layer.is_shape()
                     || kind == Kind::Card && Fill::of(&layer) != Fill::Solid)
-                    && card_art::preview(&layer, w, h, scale).is_ok_and(|canvas| {
+                    && art::preview(&layer, w, h, scale).is_ok_and(|canvas| {
                         node.append_child(&canvas).unwrap();
                         true
                     });
@@ -1430,7 +1428,7 @@ impl Editor {
             return;
         }
         let [_, _, visual_w, visual_h] =
-            card_art::rotated_bounds([x, y, w, h], card_art::rotation(&self.layer()));
+            art::rotated_bounds([x, y, w, h], art::rotation(&self.layer()));
         let (step_x, step_y) = (visual_w + gap_x, visual_h + gap_y);
         let copies = (1..count)
             .map(|offset| {
@@ -1486,9 +1484,8 @@ impl Editor {
         };
         let relative = [x + w / 2.0 - pivot_x, y + h / 2.0 - pivot_y];
         let layer = self.layer();
-        let rotate_copies =
-            card_art::can_transform(&layer) && input("designer-radial-rotate").checked();
-        let angle = card_art::rotation(&layer);
+        let rotate_copies = art::can_transform(&layer) && input("designer-radial-rotate").checked();
+        let angle = art::rotation(&layer);
         // A full turn wraps around. An arc includes the last endpoint.
         let step = sweep
             / f64::from(if sweep.abs() == 360.0 {
@@ -1499,7 +1496,7 @@ impl Editor {
         let copies = (1..count)
             .map(|offset| {
                 let turn = f64::from(offset) * step;
-                let [dx, dy] = card_art::rotate(relative, turn);
+                let [dx, dy] = art::rotate(relative, turn);
                 let rotation = rotate_copies.then_some((angle + turn) % 360.0);
                 ([pivot_x + dx - w / 2.0, pivot_y + dy - h / 2.0], rotation)
             })
@@ -1538,7 +1535,7 @@ impl Editor {
             layer.set("LocationX", &fine(x).to_string());
             layer.set("LocationY", &fine(y).to_string());
             if let Some(rotation) = rotation {
-                layer.set_art(card_art::ANGLE, &fine(rotation).to_string());
+                layer.set_art(art::ANGLE, &fine(rotation).to_string());
             }
         }
         self.changed(before);
@@ -1672,7 +1669,7 @@ impl Editor {
 
     fn visual_bounds(&self, index: u32, bounds: [f64; 4]) -> [f64; 4] {
         let layer = self.template.layer(index).unwrap();
-        card_art::rotated_bounds(bounds, card_art::rotation(&layer))
+        art::rotated_bounds(bounds, art::rotation(&layer))
     }
 
     fn movable_bounds(&self, index: u32) -> Option<[f64; 4]> {
@@ -1853,13 +1850,13 @@ impl Editor {
                 input(id).value()
             }
         });
-        if let Err(error) = card_art::validate_fractal(source.clone()) {
+        if let Err(error) = art::validate_fractal(source.clone()) {
             notice(&error, true);
             return;
         }
-        if source != card_art::FRACTAL_FIELDS.map(|name| layer.art(name)) {
+        if source != art::FRACTAL_FIELDS.map(|name| layer.art(name)) {
             let before = self.snapshot();
-            for (name, value) in card_art::FRACTAL_FIELDS.into_iter().zip(source) {
+            for (name, value) in art::FRACTAL_FIELDS.into_iter().zip(source) {
                 layer.set_art(name, &value);
             }
             self.changed(before);
@@ -1982,7 +1979,7 @@ impl Editor {
                 continue;
             }
             if let Some(bounds) = layer.bounds() {
-                let [x, y, w, h] = card_art::rotated_bounds(bounds, card_art::rotation(&layer));
+                let [x, y, w, h] = art::rotated_bounds(bounds, art::rotation(&layer));
                 targets[0].extend([x, x + w / 2.0, x + w]);
                 targets[1].extend([y, y + h / 2.0, y + h]);
             }
@@ -2061,13 +2058,13 @@ impl Editor {
             _ => enclosing_bounds(group.iter().map(|&(_, bounds)| bounds))
                 .unwrap_or_else(|| self.layer().bounds().unwrap()),
         };
-        let angle = card_art::rotation(&self.layer());
+        let angle = art::rotation(&self.layer());
         let visual = enclosing_bounds(
             group
                 .iter()
                 .map(|&(index, bounds)| self.visual_bounds(index, bounds)),
         )
-        .unwrap_or_else(|| card_art::rotated_bounds(original, angle));
+        .unwrap_or_else(|| art::rotated_bounds(original, angle));
         self.drag = Some(Drag {
             pointer: event.pointer_id(),
             gesture,
@@ -2105,7 +2102,7 @@ impl Editor {
         drag.moved = true;
         let rotated_resize = matches!(drag.gesture, Gesture::Resize(_)) && drag.angle != 0.0;
         if rotated_resize {
-            delta = card_art::rotate(delta, -drag.angle);
+            delta = art::rotate(delta, -drag.angle);
             drag.pending = drag.original;
         }
         let threshold = drag.scale.map(|scale| scale * SNAP_PX);
@@ -2263,7 +2260,7 @@ impl Editor {
         if rotated_resize {
             let [x, y, w, h] = drag.original;
             let [left, top, width, height] = drag.pending;
-            let [dx, dy] = card_art::rotate(
+            let [dx, dy] = art::rotate(
                 [left - x + (width - w) / 2.0, top - y + (height - h) / 2.0],
                 drag.angle,
             );
@@ -2671,7 +2668,7 @@ pub fn setup() {
             edit(|editor| editor.set_tool(key));
         });
     }
-    for (edge, id, _, _) in card_tools::ALIGN {
+    for (edge, id, _, _) in tools::ALIGN {
         on_click(id, move || {
             edit(|editor| editor.align(edge));
         });
@@ -2702,7 +2699,7 @@ pub fn setup() {
     });
     on_change("designer-fractal-recipe", || {
         let name = select("designer-fractal-recipe").value();
-        let Some((_, fields)) = card_tools::FRACTAL_RECIPES
+        let Some((_, fields)) = tools::FRACTAL_RECIPES
             .iter()
             .find(|(recipe, _)| *recipe == name)
         else {
@@ -2982,9 +2979,9 @@ pub fn setup() {
         });
     });
     for (id, property) in [
-        ("designer-clip", card_art::CLIP),
-        ("designer-art-fill", card_art::FILL),
-        ("designer-fractal-fill", card_art::FILL_RULE),
+        ("designer-clip", art::CLIP),
+        ("designer-art-fill", art::FILL),
+        ("designer-fractal-fill", art::FILL_RULE),
     ] {
         on_change(id, move || {
             edit(|editor| editor.update_art(property, &select(id).value()));
@@ -3015,10 +3012,7 @@ pub fn setup() {
         let hex = input("designer-secondary-color").value();
         if let Ok(rgb) = u32::from_str_radix(hex.trim_start_matches('#'), 16) {
             edit(|editor| {
-                editor.update_art(
-                    card_art::SECONDARY,
-                    &((0xff000000 | rgb) as i32).to_string(),
-                )
+                editor.update_art(art::SECONDARY, &((0xff000000 | rgb) as i32).to_string())
             });
         }
     });

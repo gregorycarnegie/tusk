@@ -1,6 +1,12 @@
 //! Changes to people already in Net2, without the browser: the year change
 //! that moves every year group up, and the record that marks someone a leaver.
-//! `manage_client` makes the requests.
+//! `client` makes the requests.
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod client;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod site_client;
+
 use std::collections::BTreeMap;
 
 use serde_json::Value;

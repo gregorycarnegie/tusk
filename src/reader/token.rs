@@ -1,6 +1,6 @@
 //! Turning a read reply into the token number Net2 would show.
 
-use crate::protocol::{Reply, hex};
+use crate::reader::protocol::{Reply, hex};
 use vstd::prelude::*;
 
 verus! {
@@ -28,7 +28,7 @@ pub fn token(reply: &Reply) -> Option<Token> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::protocol::{
+    use crate::reader::protocol::{
         ACK, ADDR, OP_READ_MIFARE, REAL_TOKEN_READ, frame, is_read_reply, parse,
     };
     use rstest::rstest;

@@ -296,8 +296,8 @@ pub fn setup(state: Rc<RefCell<State>>) {
             .batch
             .as_ref()
             .is_some_and(|b| b.queue.dirty())
-            || crate::people_client::has_unsaved_results()
-            || crate::designer_client::has_unsaved_changes()
+            || crate::people::client::has_unsaved_results()
+            || crate::designer::client::has_unsaved_changes()
         {
             event.prevent_default();
             event.set_return_value("");

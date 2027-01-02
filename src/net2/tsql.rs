@@ -42,7 +42,7 @@ spec fn escaped(text: Seq<char>) -> Seq<char>
 fn escape(text: &str) -> (out: Vec<char>)
     ensures out@ == escaped(text@),
 {
-    let all = crate::queue::chars(text);
+    let all = crate::batch::queue::chars(text);
     let mut out = Vec::new();
     let mut i = 0;
     assert(all@.skip(0) =~= all@);

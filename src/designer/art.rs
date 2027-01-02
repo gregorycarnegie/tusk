@@ -7,9 +7,9 @@ use web_sys::{
     Path2d,
 };
 
-use crate::card_corners::Corners;
-use crate::card_design::{Kind, Layer};
-use crate::lsystem::{self, Command};
+use crate::designer::corners::Corners;
+use crate::designer::design::{Kind, Layer};
+use crate::designer::lsystem::{self, Command};
 
 pub const ANGLE: &str = "TuskRotation";
 pub const CLIP: &str = "TuskClip";

@@ -60,7 +60,7 @@ check sign-in, portrait upload, and saving cards straight to Net2. Screenshots a
 The host is the default target, so `cargo test` needs no triple and works
 wherever you are. `cargo w` is an alias for
 `cargo test --lib --target wasm32-unknown-unknown`, which runs the tests in
-`src/reader.rs` with `wasm-bindgen-test-runner`. It needs Chrome, a matching
+`src/reader/client.rs` with `wasm-bindgen-test-runner`. It needs Chrome, a matching
 `chromedriver`, and `wasm-bindgen-cli` at exactly the `wasm-bindgen` version
 in `Cargo.lock`:
 

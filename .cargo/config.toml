@@ -12,7 +12,7 @@ rustflags = ["--cfg=web_sys_unstable_apis"]
 runner = "wasm-bindgen-test-runner"
 
 [alias]
-# The browser tests: the polling loop in src/reader.rs, run in headless
+# The browser tests: the polling loop in src/reader/client.rs, run in headless
 # Chrome against a fake reader. Plain `cargo test` runs the host ones -- the
 # protocol and token decoding, with proptest.
 w = "test --lib --target wasm32-unknown-unknown"

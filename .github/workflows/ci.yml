@@ -64,7 +64,7 @@ jobs:
       - run: cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
       - run: cargo test
 
-  # The polling loop in src/reader.rs, against a fake reader in headless Chrome.
+  # The polling loop in src/reader/client.rs, against a fake reader in headless Chrome.
   browser:
     runs-on: ubuntu-latest
     steps:

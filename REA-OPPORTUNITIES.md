@@ -22,14 +22,14 @@ a feature to add speculatively.
 
 ### Protect and export import results
 
-- `src/people_client.rs:406` stores a newly created User ID in memory.
-- `src/people_client.rs:242` replaces the loaded people sheet without an
+- `src/people/client.rs:406` stores a newly created User ID in memory.
+- `src/people/client.rs:242` replaces the loaded people sheet without an
   undownloaded-results check.
-- `src/batch_client.rs:289` implements a leave-page warning, but checks only
+- `src/batch/client.rs:289` implements a leave-page warning, but checks only
   `state.batch.dirty`.
-- `src/people_client.rs:429`, `:440`, and `:454` append department, access-level,
+- `src/people/client.rs:429`, `:440`, and `:454` append department, access-level,
   and portrait failures to the visible result message after user creation.
-- `src/people_client.rs:482` exports the original sheet with User IDs, omitting
+- `src/people/client.rs:482` exports the original sheet with User IDs, omitting
   those result messages. At `:155`, download is disabled when there is no
   returned ID, which also excludes an uncertain creation outcome with no ID.
 
@@ -38,8 +38,8 @@ download. Do not automatically retry an uncertain user creation: Net2 may
 already have created that person. A results report is the first step toward
 manual reconciliation; automatic repair is a separate, larger feature.
 
-Likely scope: `src/people_client.rs`, the existing unload handler in
-`src/batch_client.rs`, a report control in `src/app.rs`, and scenarios in
+Likely scope: `src/people/client.rs`, the existing unload handler in
+`src/batch/client.rs`, a report control in `src/app.rs`, and scenarios in
 `tests/static_site.py`. Verify closing/replacing a sheet after an import,
 clearing the warning after download, a failed follow-up operation, and an
 uncertain creation without an ID. No credentials or portrait data should be
@@ -47,7 +47,7 @@ included in the report.
 
 ### Reader feedback
 
-`src/reader.rs:173` always sends the idle LED argument when polling.
+`src/reader/client.rs:173` always sends the idle LED argument when polling.
 `PROTOCOL.md` documents `RWD_LEDS` argument `0x06` as token found and lists
 `RWD_BEEP` (`0x1E`), but does not specify the beep payload.
 
@@ -58,21 +58,21 @@ hardware behavior. Preserve polling and reply classification when adding
 commands. For direct assignment, a successful read alone must not signal a
 successful Net2 save.
 
-Likely scope: `src/protocol.rs`, `src/reader.rs`, the assignment completion
-paths in `src/batch.rs` / `src/net2_client.rs`, fake-reader expectations, and
+Likely scope: `src/reader/protocol.rs`, `src/reader/client.rs`, the assignment completion
+paths in `src/batch/mod.rs` / `src/net2/client.rs`, fake-reader expectations, and
 `PROTOCOL.md`. Validate on the real reader as well as against the fake.
 
 ### Access preview and conditional Wiegand display
 
-`src/people_client.rs:114` previews name, department, and photo; access levels
-are resolved at `:328`. `src/people.rs:126` reads validity dates. Preview these
+`src/people/client.rs:114` previews name, department, and photo; access levels
+are resolved at `:328`. `src/people/mod.rs:126` reads validity dates. Preview these
 before confirmation, without exposing PINs or sensitive custom fields.
 Likely scope: the people preview/render code, its table in `src/app.rs`, and
 the browser smoke test.
 
 REA observed `ExtractTokenData` calling both `DeriveMifareTokenNo` and
 `DeriveMifareWiegandNo`, plus `DeriveEM4100WiegandNo`. Tusk currently derives
-only its Net2 decimal number and raw hex in `src/token.rs:15`. The additional
+only its Net2 decimal number and raw hex in `src/reader/token.rs:15`. The additional
 conversion is an observed code path; its exact formula and usefulness at this
 site remain unresolved. Do not change the existing number or assignment
 format based on the method name alone. Some inspected arithmetic uses an

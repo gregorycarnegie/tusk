@@ -407,30 +407,36 @@ repository subpath. Each push to `master` that passes is published to GitHub Pag
 
 ## Project layout
 
+Each feature has a folder in `src/`. Its `mod.rs` holds the rules, which run and
+are tested without a browser, and its `client.rs` is the page code.
+
 | Path | What it is |
 |---|---|
-| `src/protocol.rs` | Building command frames and parsing replies |
-| `src/token.rs` | Turning a read reply into the Net2 token number |
-| `src/reader.rs` | WebHID connection and the polling loop |
-| `src/app.rs` | Topcoat page template and icons |
 | `src/main.rs` | Static HTML exporter |
+| `src/app.rs` | Topcoat page template and icons |
+| `src/style.css` | Page styling |
+| `src/lib.rs` | The modules, one folder per feature |
 | `src/client.rs` | Browser controls and DOM updates |
 | `src/sheet.rs` | Reading CSV, TSV and workbooks, and guessing columns from headings |
-| `src/queue.rs` | Assignment queue and duplicate checks, all proved |
-| `src/batch.rs` | Field preservation, and what the operator is told |
-| `src/batch_client.rs` | Batch upload, guided prompts, review, and download |
-| `src/net2.rs` | Net2 API errors and records, and portrait file rules |
-| `src/tsql.rs` | SQL Server dialect for sea-query, for Net2's `customquery` |
-| `src/net2_client.rs` | Net2 sign-in, requests, and saving tapped cards |
-| `src/portrait_client.rs` | Portrait matching, checking, and upload |
-| `src/people.rs` | New Net2 users from sheet rows: fields, dates, and the record sent |
-| `src/people_client.rs` | Adding people: checking against Net2, creating, and download |
-| `src/manage.rs` | The year change plan, a leaver's record with its new expiry, and access-level changes |
-| `src/manage_client.rs` | Managing people: moving, leavers, undo, cards, access levels, temporary access, the year change and purge |
-| `src/manage_site_client.rs` | Manage reports and actions: site activity, unknown cards and door commands |
-| `src/lib.rs` | Shared protocol library and WebAssembly entry point |
+| `src/reader/protocol.rs` | Building command frames and parsing replies |
+| `src/reader/token.rs` | Turning a read reply into the Net2 token number |
+| `src/reader/client.rs` | WebHID connection and the polling loop |
+| `src/batch/queue.rs` | Assignment queue and duplicate checks, all proved |
+| `src/batch/mod.rs` | Field preservation, and what the operator is told |
+| `src/batch/client.rs` | Batch upload, guided prompts, review, and download |
+| `src/net2/mod.rs` | Net2 API errors and records, and portrait file rules |
+| `src/net2/tsql.rs` | SQL Server dialect for sea-query, for Net2's `customquery` |
+| `src/net2/client.rs` | Net2 sign-in, requests, and saving tapped cards |
+| `src/net2/portraits.rs` | Portrait matching, checking, and upload |
+| `src/people/mod.rs` | New Net2 users from sheet rows: fields, dates, and the record sent |
+| `src/people/client.rs` | Adding people: checking against Net2, creating, and download |
+| `src/manage/mod.rs` | The year change plan, a leaver's record with its new expiry, and access-level changes |
+| `src/manage/client.rs` | Managing people: moving, leavers, undo, cards, access levels, temporary access, the year change and purge |
+| `src/manage/site_client.rs` | Manage reports and actions: site activity, unknown cards and door commands |
+| `src/designer/mod.rs` | Card Designer. `client.rs` is the editor, `design.rs` the design and its export, `art.rs`, `corners.rs` and `lsystem.rs` the drawing |
+| `src/designer/xml.rs`, `net2_image.rs` | Net2's card file, and images whose IDs survive its import |
+| `src/designer/fields.rs`, `tools.rs`, `live.rs` | Live Net2 fields, the toolbar, and previewing a real person |
 | `PROTOCOL.md` | The reverse-engineered protocol |
-| `src/style.css` | Page styling |
 | `tests/static_site.py` | Exported-site browser smoke test |
 | `snapshots/` | README screenshots, taken against the smoke test's stand-in reader and Net2 |
 | `.cargo/config.toml` | Unstable WebHID bindings, browser-test alias |

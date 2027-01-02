@@ -1,6 +1,10 @@
 //! New Net2 users from a spreadsheet: the fields a row can fill, and the user
-//! record each row becomes. `people_client` checks them against Net2 and
+//! record each row becomes. `client` checks them against Net2 and
 //! sends them.
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod client;
+
 use serde_json::{Map, Value, json};
 use vstd::prelude::*;
 

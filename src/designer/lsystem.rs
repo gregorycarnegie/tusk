@@ -221,7 +221,7 @@ mod tests {
 
     #[test]
     fn recipes_draw_within_limits_and_only_closed_ones_can_fill() {
-        let closed: Vec<_> = crate::card_tools::FRACTAL_RECIPES
+        let closed: Vec<_> = crate::designer::tools::FRACTAL_RECIPES
             .iter()
             .filter(|(name, [axiom, rules, letters, angle, depth])| {
                 draw(

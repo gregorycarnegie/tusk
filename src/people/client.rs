@@ -16,13 +16,13 @@ use web_sys::{Blob, File, HtmlButtonElement, HtmlInputElement};
 
 use crate::{
     client::{build_map, element, on_click, read_map},
+    net2::client::call,
+    net2::portraits::{PACE_MS, base64, convert, header, sleep},
     net2::{check_portrait, created_id, failure, read_custom_fields, read_named, read_users},
-    net2_client::call,
     people::{
         ACCESS_LEVELS, ACTIVATE, Custom, DEPARTMENT, EXPIRY, FIRST, MIDDLE, PHOTO, Person, SURNAME,
         USER_ID, fields, name_key,
     },
-    portrait_client::{PACE_MS, base64, convert, header, sleep},
     reader::{State, Tool},
     sheet::{Sheet, write_csv},
 };
@@ -231,7 +231,7 @@ async fn choose_sheet(state: Rc<RefCell<State>>) {
     BUSY.set(true);
     notice("Reading the sheet…");
     crate::client::render(&state.borrow());
-    let result = crate::batch_client::read_file(&file, "sheet").await;
+    let result = crate::batch::client::read_file(&file, "sheet").await;
     input("people-file").set_value("");
     let sheet = match result {
         Ok(sheet) if sheet.rows.is_empty() => Err("The sheet has headers but no people.".into()),
@@ -565,8 +565,8 @@ fn download() -> Result<(), String> {
                 cells
             });
         let bytes = write_csv(&headers, rows, loaded.sheet.bom)?;
-        let base = crate::batch_client::stem(&loaded.filename);
-        crate::batch_client::save(&bytes, &format!("{base}-net2.csv"))
+        let base = crate::batch::client::stem(&loaded.filename);
+        crate::batch::client::save(&bytes, &format!("{base}-net2.csv"))
     })
 }
 
@@ -579,8 +579,8 @@ fn download_results() -> Result<(), String> {
             loaded.results.iter().map(|row| row.to_vec()),
             loaded.sheet.bom,
         )?;
-        let base = crate::batch_client::stem(&loaded.filename);
-        crate::batch_client::save(&bytes, &format!("{base}-results.csv"))?;
+        let base = crate::batch::client::stem(&loaded.filename);
+        crate::batch::client::save(&bytes, &format!("{base}-results.csv"))?;
         loaded.dirty = false;
         Ok(())
     })

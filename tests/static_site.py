@@ -123,7 +123,7 @@ window.reader = {
             reply[36] = 255 - (reply.slice(0, 36).reduce((a, b) => a + b, 0) % 256);
             return reply;
         };
-        // The Mifare frame captured in src/protocol.rs; an empty read is a valid ACK.
+        // The Mifare frame captured in src/reader/protocol.rs; an empty read is a valid ACK.
         let reply = new Uint8Array([
             2,37,165,113,53,9,5,85,101,112,104,97,110,116,69,108,
             101,112,104,97,110,116,69,108,101,112,104,97,110,116,69,108,

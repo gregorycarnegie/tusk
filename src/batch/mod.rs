@@ -1,13 +1,18 @@
-//! Spreadsheet data around the assignment queue (`crate::queue`), and what the
+//! Spreadsheet data around the assignment queue (`crate::batch::queue`), and what the
 //! operator is told. Only Card Number changes on export.
 //! A queue loaded from Net2 is direct: each tap is saved to Net2 first, and
 //! only counts as assigned once Net2 has accepted it.
-pub use crate::queue::Format;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod client;
+pub mod queue;
+
+pub use crate::batch::queue::Format;
 use crate::{
+    batch::queue::{Queue, Seen},
     net2::User,
-    queue::{Queue, Seen},
+    reader::token::Token,
     sheet::Sheet,
-    token::Token,
 };
 
 impl Format {

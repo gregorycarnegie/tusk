@@ -57,12 +57,12 @@ pub(crate) fn render(state: &State) {
             )
             .unwrap();
     }
-    crate::batch_client::render(state);
-    crate::net2_client::render(state);
-    crate::portrait_client::render(state);
-    crate::people_client::render(state);
-    crate::manage_client::render(state);
-    crate::designer_live::render_connection(state);
+    crate::batch::client::render(state);
+    crate::net2::client::render(state);
+    crate::net2::portraits::render(state);
+    crate::people::client::render(state);
+    crate::manage::client::render(state);
+    crate::designer::live::render_connection(state);
 }
 
 /// One picker per field in `id`, listing the sheet's columns, each preset to
@@ -125,13 +125,13 @@ pub fn start() {
         on_change: render,
         ..State::default()
     }));
-    crate::net2_client::setup(state.clone());
-    crate::portrait_client::setup(state.clone());
-    crate::people_client::setup(state.clone());
-    crate::manage_client::setup(state.clone());
-    crate::designer_client::setup();
-    crate::designer_live::setup(state.clone());
-    crate::batch_client::setup(state.clone());
+    crate::net2::client::setup(state.clone());
+    crate::net2::portraits::setup(state.clone());
+    crate::people::client::setup(state.clone());
+    crate::manage::client::setup(state.clone());
+    crate::designer::client::setup();
+    crate::designer::live::setup(state.clone());
+    crate::batch::client::setup(state.clone());
     render(&state.borrow());
     on_click("theme", toggle_theme);
     for (id, number) in [("copy-number", true), ("copy-hex", false)] {

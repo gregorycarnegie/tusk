@@ -240,8 +240,8 @@ async fn authorized(
             Rc::ptr_eq(&active.login, &session.login) && active.token == session.token
         })
     {
-        crate::portrait_client::forget_matches();
-        crate::manage_client::forget_people();
+        crate::net2::portraits::forget_matches();
+        crate::manage::client::forget_people();
         let mut state = state.borrow_mut();
         state.net2 = None;
         state.net2_status = (
@@ -279,7 +279,7 @@ pub fn render(state: &State) {
     element("net2-disconnect").set_hidden(!connected);
     element("net2-disconnect")
         .unchecked_into::<web_sys::HtmlButtonElement>()
-        .set_disabled(crate::manage_client::busy());
+        .set_disabled(crate::manage::client::busy());
     let sending = state
         .batch
         .as_ref()
@@ -717,7 +717,7 @@ async fn load_people(state: Rc<RefCell<State>>) {
         }
         Err(problem) => Err(problem.message),
     };
-    crate::batch_client::replace_batch(&state, result, format!("Net2 - {label}"));
+    crate::batch::client::replace_batch(&state, result, format!("Net2 - {label}"));
 }
 
 pub fn setup(state: Rc<RefCell<State>>) {
@@ -782,8 +782,8 @@ pub fn setup(state: Rc<RefCell<State>>) {
 
     let disconnect_state = state.clone();
     on_click("net2-disconnect", move || {
-        crate::portrait_client::forget_matches();
-        crate::manage_client::forget_people();
+        crate::net2::portraits::forget_matches();
+        crate::manage::client::forget_people();
         let mut state = disconnect_state.borrow_mut();
         state.net2 = None;
         state.net2_status = (Tone::Idle, "Disconnected".into());

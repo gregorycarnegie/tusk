@@ -8,9 +8,9 @@ use web_sys::HtmlButtonElement;
 
 use crate::{
     client::{element, on_click},
-    manage_client::{confirmed, picked, selected_person, site_busy},
+    manage::client::{confirmed, picked, selected_person, site_busy},
+    net2::client::{call, card_type, fill, save_card},
     net2::{TOKEN_TYPES, User, field, last_access_query, read_named, text},
-    net2_client::{call, card_type, fill, save_card},
     reader::State,
 };
 

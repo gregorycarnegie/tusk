@@ -16,10 +16,10 @@ use web_sys::{
 
 use crate::{
     client::{element, on_click},
+    net2::client::call,
     net2::{
         MAX_IMAGE_BYTES, User, check_portrait, duplicate_flags, fit, portrait_user_id, read_user,
     },
-    net2_client::call,
     reader::{State, Tool},
 };
 

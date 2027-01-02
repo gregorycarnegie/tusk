@@ -1,7 +1,7 @@
 # Formal verification
 
 This crate contains the executable HID byte codec and token decoding used by
-Tusk through `src/protocol.rs` and `src/token.rs`. The application's own pure
+Tusk through `src/reader/protocol.rs` and `src/reader/token.rs`. The application's own pure
 decisions are proved where they live, in `verus!` blocks in `src/`. Both are
 the actual implementations linked into the application. The specifications and
 proofs are erased by ordinary Cargo builds.
@@ -28,7 +28,7 @@ The command also checks `vstd`'s proofs. While editing a proof in `src/`,
 Code outside `verus!` is compiled but not checked, including calls into proved
 functions. So the functions the rest of `src/` calls take any input: none has a
 `requires` that an unproved caller could break. The queue's methods do need one
-thing, `ok`. Its fields are private to `src/queue.rs`, which holds nothing but
+thing, `ok`. Its fields are private to `src/batch/queue.rs`, which holds nothing but
 proved code: `Queue::new` starts with `ok` and every method keeps it.
 
 For a fresh check of this crate using the release's bundled, preverified `vstd`
@@ -88,7 +88,7 @@ In `src/`:
 
 The parser intentionally retains its existing acceptance rules: it does not
 require a 41-byte slice or validate EOT/padding on replies. Captured short
-replies are supported. The frame wrapper in `src/protocol.rs` checks the
+replies are supported. The frame wrapper in `src/reader/protocol.rs` checks the
 35-byte precondition at runtime and retains its oversized-payload panic.
 
 ## Coverage and trust boundary
@@ -98,14 +98,14 @@ following status:
 
 | Code | Status |
 | --- | --- |
-| `src/protocol.rs`, `src/token.rs` | Hex is proved. Otherwise they call the proved implementations; wrappers and opcode constants are tested Rust outside the proof boundary. |
-| `src/queue.rs` | The whole queue is proved. |
-| `src/batch.rs` | Reads names and columns, words the notices and exports the CSV. Tested, not proved. |
-| `src/people.rs`, `src/manage.rs`, `src/net2.rs` | The functions above are proved. Splitting date text, finding year groups, record updates and API parsing have tests, not formal proofs. |
-| `src/net2_image.rs` | Differencing is proved. LZW, the TIFF layout and image IDs have tests. |
-| `src/lsystem.rs`, `src/card_*.rs`, `src/designer_*.rs` | Floating-point drawing and the card designer are outside the proofs. |
-| `src/sheet.rs`, `src/tsql.rs` | The functions above are proved. Spreadsheet parsing/export and the rest of SQL generation, including names in brackets and their dependencies, are outside the proofs. |
-| `src/reader.rs`, `src/*_client.rs`, `src/client.rs` | Browser I/O, polling, async state, authentication and Net2 writes are outside the proofs. |
+| `src/reader/protocol.rs`, `src/reader/token.rs` | Hex is proved. Otherwise they call the proved implementations; wrappers and opcode constants are tested Rust outside the proof boundary. |
+| `src/batch/queue.rs` | The whole queue is proved. |
+| `src/batch/mod.rs` | Reads names and columns, words the notices and exports the CSV. Tested, not proved. |
+| `src/people/mod.rs`, `src/manage/mod.rs`, `src/net2/mod.rs` | The functions above are proved. Splitting date text, finding year groups, record updates and API parsing have tests, not formal proofs. |
+| `src/designer/net2_image.rs` | Differencing is proved. LZW, the TIFF layout and image IDs have tests. |
+| The rest of `src/designer/` | Floating-point drawing and the card designer are outside the proofs. |
+| `src/sheet.rs`, `src/net2/tsql.rs` | The functions above are proved. Spreadsheet parsing/export and the rest of SQL generation, including names in brackets and their dependencies, are outside the proofs. |
+| `src/client.rs`, every feature's `client.rs`, `src/net2/portraits.rs`, `src/manage/site_client.rs` | Browser I/O, polling, async state, authentication and Net2 writes are outside the proofs. |
 | `src/app.rs`, `src/main.rs`, CSS | Page generation and presentation are outside the proofs. |
 
 The mathematical protocol model comes from [PROTOCOL.md](../PROTOCOL.md).

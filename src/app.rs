@@ -1148,7 +1148,7 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                     class="designer-tools panel"
                     aria-label="Tools"
                 >
-                    for tool in tusk::card_tools::TOOLS {
+                    for tool in tusk::designer::tools::TOOLS {
                         <button
                             id=(tool.id)
                             type="button"
@@ -1184,7 +1184,7 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                             role="group"
                             aria-label="Align to card"
                         >
-                            for (key, id, title, icon) in tusk::card_tools::ALIGN {
+                            for (key, id, title, icon) in tusk::designer::tools::ALIGN {
                                 <button
                                     id=(id)
                                     type="button"
@@ -1244,7 +1244,7 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                         disabled=""
                                         hidden=""
                                     ></option>
-                                    for size in tusk::card_tools::FONT_SIZES {
+                                    for size in tusk::designer::tools::FONT_SIZES {
                                         <option value=(size)>(size)</option>
                                     }
                                 </select>
@@ -1342,7 +1342,7 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                 stroke-linecap="round"
                                 stroke-linejoin="round"
                             >
-                                <path d=(tusk::card_tools::ZOOM_OUT)></path>
+                                <path d=(tusk::designer::tools::ZOOM_OUT)></path>
                             </svg>
                         </button>
                         <select id="designer-zoom" aria-label="Zoom">
@@ -1377,7 +1377,7 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                 stroke-linecap="round"
                                 stroke-linejoin="round"
                             >
-                                <path d=(tusk::card_tools::ZOOM_IN)></path>
+                                <path d=(tusk::designer::tools::ZOOM_IN)></path>
                             </svg>
                         </button>
                         <span id="designer-cursor" class="designer-cursor"></span>
@@ -1485,26 +1485,30 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                         ></ol>
                         <div class="designer-panel-foot">
                             for (id, title, icon) in [
-                                ("designer-add", "New text layer", tusk::card_tools::ADD),
+                                (
+                                    "designer-add",
+                                    "New text layer",
+                                    tusk::designer::tools::ADD,
+                                ),
                                 (
                                     "designer-duplicate",
                                     "Duplicate layer (Ctrl or Cmd+J)",
-                                    tusk::card_tools::DUPLICATE,
+                                    tusk::designer::tools::DUPLICATE,
                                 ),
                                 (
                                     "designer-forward",
                                     "Bring forward (Ctrl or Cmd+])",
-                                    tusk::card_tools::FORWARD,
+                                    tusk::designer::tools::FORWARD,
                                 ),
                                 (
                                     "designer-backward",
                                     "Send backward (Ctrl or Cmd+[)",
-                                    tusk::card_tools::BACKWARD,
+                                    tusk::designer::tools::BACKWARD,
                                 ),
                                 (
                                     "designer-delete",
                                     "Delete layer (Delete)",
-                                    tusk::card_tools::DELETE,
+                                    tusk::designer::tools::DELETE,
                                 ),
                             ] {
                                 <button
@@ -1591,8 +1595,8 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                         "Imported field"
                                     </option>
                                     for (name, fields) in [
-                                        ("Live content", tusk::card_fields::CONTENT),
-                                        ("Live user fields", tusk::card_fields::USER_FIELDS),
+                                        ("Live content", tusk::designer::fields::CONTENT),
+                                        ("Live user fields", tusk::designer::fields::USER_FIELDS),
                                     ] {
                                         <optgroup label=(name)>
                                             for field in fields {
@@ -1633,7 +1637,7 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                     <span>"Recipe"</span>
                                     <select id="designer-fractal-recipe">
                                         <option value="">"Custom"</option>
-                                        for (name, _) in tusk::card_tools::FRACTAL_RECIPES {
+                                        for (name, _) in tusk::designer::tools::FRACTAL_RECIPES {
                                             <option value=(name)>(name)</option>
                                         }
                                     </select>
@@ -1710,7 +1714,7 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                 >
                                     <span>"Fill enclosed area"</span>
                                     <select id="designer-fractal-fill">
-                                        for (value, label) in tusk::card_tools::FILL_RULES {
+                                        for (value, label) in tusk::designer::tools::FILL_RULES {
                                             <option value=(value)>(label)</option>
                                         }
                                     </select>
@@ -1743,7 +1747,7 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                             <label id="designer-shape-option" class="entry">
                                 <span>"Shape"</span>
                                 <select id="designer-shape">
-                                    for (value, label) in tusk::card_tools::SHAPES {
+                                    for (value, label) in tusk::designer::tools::SHAPES {
                                         <option value=(value)>(label)</option>
                                     }
                                 </select>
@@ -1762,7 +1766,7 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                                 <span>"Clip to shape"</span>
                                 <select id="designer-clip">
                                     <option value="">"None"</option>
-                                    for (value, label) in tusk::card_tools::SHAPES {
+                                    for (value, label) in tusk::designer::tools::SHAPES {
                                         <option value=(value)>(label)</option>
                                     }
                                 </select>
@@ -1780,7 +1784,7 @@ async fn designer_tool(cx: &Cx) -> topcoat::Result<impl View> {
                             <label id="designer-art-fill-option" class="entry">
                                 <span>"Fill"</span>
                                 <select id="designer-art-fill">
-                                    for (value, label) in tusk::card_tools::ART_FILLS {
+                                    for (value, label) in tusk::designer::tools::ART_FILLS {
                                         <option value=(value)>(label)</option>
                                     }
                                 </select>
@@ -2322,13 +2326,13 @@ mod tests {
         let html = super::render().unwrap();
         let sources = [
             include_str!("client.rs"),
-            include_str!("batch_client.rs"),
-            include_str!("net2_client.rs"),
-            include_str!("portrait_client.rs"),
-            include_str!("people_client.rs"),
-            include_str!("manage_client.rs"),
-            include_str!("manage_site_client.rs"),
-            include_str!("designer_client.rs"),
+            include_str!("batch/client.rs"),
+            include_str!("net2/client.rs"),
+            include_str!("net2/portraits.rs"),
+            include_str!("people/client.rs"),
+            include_str!("manage/client.rs"),
+            include_str!("manage/site_client.rs"),
+            include_str!("designer/client.rs"),
         ];
         let mut checked = 0;
         for source in sources {

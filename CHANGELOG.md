@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.5-beta.2] - 2027-01-02
+
+### Changed
+
+- The source is grouped into a folder per feature. Nothing works differently.
+
 ## [0.7.5-beta.1] - 2027-01-02
 
 A beta: the card queue has been reorganised around the proofs, and has not yet
@@ -576,7 +582,8 @@ because each was a wrong assumption worth remembering:
   reports.
 - Tokens are assumed to be 4 to 8 bytes. Longer ones would be ignored.
 
-[Unreleased]: https://github.com/gregorycarnegie/tusk/compare/v0.7.5-beta.1...HEAD
+[Unreleased]: https://github.com/gregorycarnegie/tusk/compare/v0.7.5-beta.2...HEAD
+[0.7.5-beta.2]: https://github.com/gregorycarnegie/tusk/compare/v0.7.5-beta.1...v0.7.5-beta.2
 [0.7.5-beta.1]: https://github.com/gregorycarnegie/tusk/compare/v0.7.4...v0.7.5-beta.1
 [0.7.4]: https://github.com/gregorycarnegie/tusk/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/gregorycarnegie/tusk/compare/v0.7.2...v0.7.3

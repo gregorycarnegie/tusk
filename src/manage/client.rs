@@ -17,9 +17,9 @@ use crate::{
     manage::{
         Step, has_temporary_access, promotion, purge_cutoff, undo_expiry, with_expiry, with_level,
     },
+    net2::client::{call, card_type, fill, load_departments, save_card, today},
+    net2::portraits::{PACE_MS, sleep},
     net2::{Failure, TOKEN_TYPES, User, failure, read_named, read_user, read_users},
-    net2_client::{call, card_type, fill, load_departments, save_card, today},
-    portrait_client::{PACE_MS, sleep},
     reader::{State, Tone, Tool},
 };
 
@@ -111,7 +111,7 @@ pub(crate) fn forget_people() {
     SHOWN.set(String::new());
     ROWS.with_borrow_mut(|rows| rows.iter_mut().for_each(|row| row.ticked = false));
     fill("manage-level", &[]);
-    crate::manage_site_client::forget();
+    crate::manage::site_client::forget();
 }
 
 pub fn render(state: &State) {
@@ -121,7 +121,7 @@ pub fn render(state: &State) {
     }
     let busy = BUSY.get();
     let connected = state.net2.is_some();
-    crate::manage_site_client::render(connected && !busy, selected_person().is_some());
+    crate::manage::site_client::render(connected && !busy, selected_person().is_some());
     button("manage-stop").set_hidden(!busy || STOP.get().is_none());
     button("manage-load").set_disabled(busy || !connected);
     button("manage-promote").set_disabled(busy || !connected);
@@ -375,7 +375,7 @@ fn download_purge() {
             ]
         });
         match crate::sheet::write_csv(&headers, rows, false)
-            .and_then(|bytes| crate::batch_client::save(&bytes, "net2-purge-review.csv"))
+            .and_then(|bytes| crate::batch::client::save(&bytes, "net2-purge-review.csv"))
         {
             Ok(()) => {
                 review.downloaded = true;
@@ -797,7 +797,7 @@ async fn year_change(state: Rc<RefCell<State>>) {
 }
 
 pub fn setup(state: Rc<RefCell<State>>) {
-    crate::manage_site_client::setup(&state);
+    crate::manage::site_client::setup(&state);
     input("manage-leave-date").set_value(&today());
     input("manage-leavers-name").set_value(&format!(
         "Leavers {}",

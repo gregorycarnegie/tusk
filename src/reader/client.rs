@@ -9,11 +9,11 @@ use web_sys::{HidDevice, HidInputReportEvent};
 
 use crate::{
     batch::Batch,
-    protocol::{
+    reader::protocol::{
         ACK, ADDR, INIT, LEDS_ARG, LEDS_ASSIGNED, NO_MIFARE, NO_TOKEN, OP_LEDS, OP_READ_MIFARE,
         REPORT_BYTES, frame, is_read_reply, parse,
     },
-    token::{Token, token},
+    reader::token::{Token, token},
 };
 
 /// Paxton Net2 desktop reader: USB\VID_1071&PID_0001, HID vendor-defined.
@@ -353,7 +353,7 @@ mod tests {
     use wasm_bindgen_test::*;
 
     use super::*;
-    use crate::protocol::REAL_TOKEN_READ;
+    use crate::reader::protocol::REAL_TOKEN_READ;
 
     wasm_bindgen_test_configure!(run_in_browser);
 
