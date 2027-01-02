@@ -1,3 +1,7 @@
+<div align="center">
+
+<img src="logo.svg" width="96" height="96" alt="Tusk logo">
+
 # Tusk
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -5,6 +9,8 @@
 [![Topcoat](https://img.shields.io/badge/topcoat-0.12.1-56AA1C.svg)](https://github.com/tokio-rs/topcoat)
 [![Browser](https://img.shields.io/badge/browser-Chrome%20%7C%20Edge-4285f4.svg)](https://developer.mozilla.org/en-US/docs/Web/API/WebHID_API)
 [![CI](https://github.com/gregorycarnegie/tusk/actions/workflows/ci.yml/badge.svg)](https://github.com/gregorycarnegie/tusk/actions/workflows/ci.yml)
+
+</div>
 
 Read tokens from a Paxton Net2 USB desktop reader in the browser, over WebHID.
 No drivers, no Net2 software, no server — put a card on the reader and the
@@ -256,7 +262,7 @@ range. If a run stops, use the same range and leavers name to resume it.
 Check that the leavers department contains the original top year when Tusk
 asks you to resume. Use a separate department for mid-year leavers.
 Access levels belong to each person, so a year change leaves their
-permissions in place. See [TODO.md](TODO.md) for the live Net2 release checks.
+permissions in place.
 
 If your school's MIS already syncs year groups into Net2, let it own the year
 change instead: renaming keeps each department's Net2 ID.

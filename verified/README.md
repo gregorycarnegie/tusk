@@ -62,7 +62,10 @@ In `src/`:
 | Implementation or theorem | Guarantee |
 | --- | --- |
 | `batch::next_waiting` | The first row still waiting: never one assigned, skipped, unsure or marked ineligible, and no waiting row is passed over. Marking kept and expired people ineligible is tested, not proved. |
-| `net2::user_id` | Reads exactly the digit strings with no leading zero that fit an `i32`, without overflow. |
+| `batch::holder` | Finds another row with the tapped card exactly when there is one, whether just assigned or already in the spreadsheet. Numbers match whatever their surrounding spaces or leading zeros, and hex whatever its case. |
+| `an_accepted_card_has_one_holder` | If no two people share a card, giving someone a card `holder` did not find keeps it that way. |
+| `net2::number` | Reads exactly the digit strings that fit a `u32`, without overflow. |
+| `net2::user_id` | Reads exactly the digit strings with no leading zero that fit an `i32`. |
 | `a_user_id_has_one_name` | Two different portrait names never give the same user ID. |
 | `net2::duplicate_flags` | True exactly for the IDs that appear more than once. |
 | `net2::fit`, `scale` | Both sides at most 1200, small photos unchanged, the longest side exactly 1200 otherwise, nothing enlarged, and each side its share rounded to the nearest pixel, or 1 at the least. |
@@ -85,7 +88,7 @@ following status:
 | Code | Status |
 | --- | --- |
 | `src/protocol.rs`, `src/token.rs` | Call the proved implementations; wrappers, opcode constants and hex formatting are tested Rust outside the proof boundary. |
-| `src/batch.rs` | Who is next is proved. Assignment, duplicate refusal, undo and write-confirmation behavior have tests, not formal proofs. |
+| `src/batch.rs` | Who is next and which cards are duplicates are proved. Recording the assignment, undo and write-confirmation behavior have tests, not formal proofs. |
 | `src/people.rs`, `src/manage.rs`, `src/net2.rs` | The functions above are proved. Splitting date text, finding year groups, record updates and API parsing have tests, not formal proofs. |
 | `src/net2_image.rs` | Differencing is proved. LZW, the TIFF layout and image IDs have tests. |
 | `src/lsystem.rs`, `src/card_*.rs`, `src/designer_*.rs` | Floating-point drawing and the card designer are outside the proofs. |
@@ -100,13 +103,12 @@ Verus, Z3, `vstd`'s standard-library specifications and the compilation/ghost
 erasure process are trusted. Allocation failure and actual device/server
 behavior are not proved.
 
-## Validation on 1 January 2027
+## Validation on 2 January 2027
 
-- Verus, with `--no-cheating`: **31 verified, 0 errors** in `src/` and
+- Verus, with `--no-cheating`: **49 verified, 0 errors** in `src/` and
   **20 verified, 0 errors** in this crate. `vstd`: **2357 verified, 0 errors**.
 - Host tests: **182 library tests and 1 site test passed**. Browser tests:
   **12 passed** in headless Chrome.
-- One bug planted in each of the ten proved functions in `src/` made that
-  function fail verification.
+- Bugs planted in the proved functions in `src/` each made verification fail.
 
 Physical hardware and a real Net2 server were not exercised during this change.

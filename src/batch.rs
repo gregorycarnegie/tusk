@@ -1,8 +1,14 @@
 //! Spreadsheet data and the assignment queue. Only Card Number changes on export.
 //! A queue loaded from Net2 is direct: each tap is saved to Net2 first, and
 //! only counts as assigned once Net2 has accepted it.
-use crate::{net2::User, sheet::Sheet, token::Token};
+use crate::{
+    net2::{self, User},
+    sheet::Sheet,
+    token::Token,
+};
 use vstd::prelude::*;
+
+verus! {
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Format {
@@ -10,6 +16,8 @@ pub enum Format {
     Decimal,
     Hex,
 }
+
+} // verus!
 
 impl Format {
     pub fn value(self, token: &Token) -> String {
@@ -63,6 +71,216 @@ fn next_waiting(rows: &[Row]) -> (out: Option<usize>)
         index += 1;
     }
     None
+}
+
+/// What makes two card numbers the same card, however each is written.
+#[cfg(verus_only)]
+ghost enum Card {
+    Number(int),
+    Hex(Seq<char>),
+}
+
+spec fn trim_start(text: Seq<char>) -> Seq<char>
+    decreases text.len(),
+{
+    if text.len() > 0 && text[0].is_whitespace() { trim_start(text.drop_first()) } else { text }
+}
+
+spec fn trimmed(text: Seq<char>) -> Seq<char>
+    decreases text.len(),
+{
+    if text.len() > 0 && text.last().is_whitespace() { trimmed(text.drop_last()) }
+    else { trim_start(text) }
+}
+
+spec fn hex_key(text: Seq<char>) -> Seq<char>
+    decreases text.len(),
+{
+    if text.len() > 0 && text[0] == '0' { hex_key(text.drop_first()) }
+    else { text.map_values(|c: char| vstd::std_specs::char::to_ascii_lowercase(c)) }
+}
+
+/// The card a spreadsheet's Card Number cell names, if it names one.
+spec fn cell_card(text: Seq<char>, format: Format) -> Option<Card> {
+    let text = trimmed(text);
+    let digits = if text.len() > 0 && text[0] == '+' { text.drop_first() } else { text };
+    if format is Hex {
+        if text.len() == 0 { None } else { Some(Card::Hex(hex_key(text))) }
+    } else if net2::all_digits(digits) && net2::decimal(digits) <= u32::MAX {
+        Some(Card::Number(net2::decimal(digits)))
+    } else {
+        None
+    }
+}
+
+spec fn token_card(token: Token, format: Format) -> Card {
+    if format is Hex { Card::Hex(hex_key(token.hex@)) } else { Card::Number(token.number as int) }
+}
+
+impl Row {
+    /// The card this person has: the one just assigned, or else the sheet's.
+    spec fn card(self, column: int, format: Format) -> Option<Card> {
+        match self.assigned {
+            Some(token) => Some(token_card(token, format)),
+            None => if column < self.fields.len() { cell_card(self.fields[column]@, format) } else { None },
+        }
+    }
+
+    spec fn holds(self, token: Token, column: int, format: Format) -> bool {
+        self.card(column, format) == Some(token_card(token, format))
+            || self.assigned is Some && self.assigned->0.hex@ == token.hex@
+    }
+}
+
+fn chars(text: &str) -> (out: Vec<char>)
+    ensures out@ == text@,
+{
+    let mut all: Vec<char> = Vec::new();
+    for c in it: text.chars()
+        invariant all@ == it.seq().take(it.index()), it.seq() == text@,
+    {
+        all.push(c);
+        assert(all@ =~= it.seq().take(it.index() + 1));
+    }
+    assert(all@ =~= text@);
+    all
+}
+
+fn trim(text: &str) -> (out: Vec<char>)
+    ensures out@ == trimmed(text@),
+{
+    let all = chars(text);
+    assert(all@.take(all.len() as int) =~= all@);
+    let mut end = all.len();
+    while end > 0 && all[end - 1].is_whitespace()
+        invariant end <= all.len(), trimmed(all@) == trimmed(all@.take(end as int)),
+        decreases end,
+    {
+        proof { assert(all@.take(end as int).drop_last() =~= all@.take(end - 1)); }
+        end -= 1;
+    }
+    let mut start = 0;
+    while start < end && all[start].is_whitespace()
+        invariant
+            start <= end <= all.len(),
+            trimmed(all@) == trim_start(all@.subrange(start as int, end as int)),
+        decreases end - start,
+    {
+        proof {
+            assert(all@.subrange(start as int, end as int).drop_first()
+                =~= all@.subrange(start + 1, end as int));
+        }
+        start += 1;
+    }
+    vstd::slice::slice_to_vec(vstd::slice::slice_subrange(all.as_slice(), start, end))
+}
+
+/// A hex number without its leading zeros, in lower case.
+fn hex_digits(text: &[char]) -> (out: Vec<char>)
+    ensures out@ == hex_key(text@),
+{
+    let mut i = 0;
+    assert(text@.skip(0) =~= text@);
+    while i < text.len() && text[i] == '0'
+        invariant i <= text.len(), hex_key(text@) == hex_key(text@.skip(i as int)),
+        decreases text.len() - i,
+    {
+        assert(text@.skip(i as int).drop_first() =~= text@.skip(i + 1));
+        i += 1;
+    }
+    let ghost zeros = i as int;
+    let mut out = Vec::new();
+    while i < text.len()
+        invariant
+            zeros <= i <= text.len(), hex_key(text@).len() == text.len() - zeros,
+            out.len() == i - zeros,
+            forall|k: int| 0 <= k < text.len() - zeros ==> #[trigger] hex_key(text@)[k]
+                == vstd::std_specs::char::to_ascii_lowercase(text@[zeros + k]),
+            forall|k: int| 0 <= k < out.len() ==> #[trigger] out@[k] == hex_key(text@)[k],
+        decreases text.len() - i,
+    {
+        out.push(text[i].to_ascii_lowercase());
+        i += 1;
+    }
+    assert(out@ =~= hex_key(text@));
+    out
+}
+
+fn same_hex(text: &[char], token: &Token) -> (out: bool)
+    ensures out == (hex_key(text@) == hex_key(token.hex@)),
+{
+    let (left, right) = (hex_digits(text), hex_digits(&chars(&token.hex)));
+    let same = left == right;
+    assert(same == (left@ =~= right@));
+    same
+}
+
+fn holds(row: &Row, token: &Token, column: usize, format: Format) -> (out: bool)
+    ensures out == row.holds(*token, column as int, format),
+{
+    if let Some(held) = &row.assigned {
+        return held.hex == token.hex || match format {
+            Format::Decimal => held.number == token.number,
+            Format::Hex => same_hex(&chars(&held.hex), token),
+        };
+    }
+    if column >= row.fields.len() { return false; }
+    let text = trim(&row.fields[column]);
+    match format {
+        Format::Hex => !text.is_empty() && same_hex(&text, token),
+        Format::Decimal => {
+            let plus = !text.is_empty() && text[0] == '+';
+            let digits = vstd::slice::slice_subrange(text.as_slice(), if plus { 1 } else { 0 }, text.len());
+            proof {
+                assert(digits@ =~= if plus { text@.drop_first() } else { text@ });
+            }
+            net2::number(digits) == Some(token.number)
+        }
+    }
+}
+
+/// The first other person who already has this card.
+fn holder(rows: &[Row], index: usize, token: &Token, column: usize, format: Format) -> (out: Option<usize>)
+    ensures
+        match out {
+            Some(other) => other < rows.len() && other != index
+                && rows@[other as int].holds(*token, column as int, format),
+            None => forall|i: int| 0 <= i < rows.len() && i != index
+                ==> !(#[trigger] rows@[i]).holds(*token, column as int, format),
+        },
+{
+    let mut other = 0;
+    while other < rows.len()
+        invariant
+            other <= rows.len(),
+            forall|i: int| 0 <= i < other && i != index
+                ==> !(#[trigger] rows@[i]).holds(*token, column as int, format),
+        decreases rows.len() - other,
+    {
+        if other != index && holds(&rows[other], token, column, format) { return Some(other); }
+        other += 1;
+    }
+    None
+}
+
+spec fn one_holder_each(rows: Seq<Row>, column: int, format: Format) -> bool {
+    forall|i: int, j: int| 0 <= i < j < rows.len() && (#[trigger] rows[i]).card(column, format) is Some
+        ==> rows[i].card(column, format) != (#[trigger] rows[j]).card(column, format)
+}
+
+/// Giving someone a card `holder` did not refuse never leaves two people with
+/// the same card.
+proof fn an_accepted_card_has_one_holder(
+    rows: Seq<Row>, index: int, given: Row, token: Token, column: int, format: Format,
+)
+    requires
+        0 <= index < rows.len(),
+        one_holder_each(rows, column, format),
+        forall|i: int| 0 <= i < rows.len() && i != index
+            ==> !(#[trigger] rows[i]).holds(token, column, format),
+        given.assigned == Some(token),
+    ensures one_holder_each(rows.update(index, given), column, format),
+{
 }
 
 } // verus!
@@ -292,17 +510,9 @@ impl Batch {
         let (Some(token), Some(index)) = (card, self.current()) else {
             return;
         };
-        let value = self.format.value(token);
         // Hundreds of students: a linear scan also checks existing CSV numbers.
         // ponytail: O(n) per tap; index values if batches grow beyond a few thousand.
-        let duplicate = (0..self.rows.len()).find(|&other| {
-            other != index
-                && (self.rows[other]
-                    .assigned
-                    .as_ref()
-                    .is_some_and(|t| t.hex == token.hex)
-                    || same_number(&self.value(other), &value, self.format))
-        });
+        let duplicate = holder(&self.rows, index, token, self.card_column, self.format);
         if let Some(other) = duplicate {
             self.notice = format!(
                 "Card already belongs to {} (row {}). Use a different card.",
@@ -312,6 +522,7 @@ impl Batch {
             return;
         }
         if self.net2_ids.is_some() {
+            let value = self.format.value(token);
             self.notice = format!("Saving {value} to {} in Net2…", self.name(index));
             self.sending = Some((index, token.clone()));
             return;
@@ -422,19 +633,6 @@ impl Batch {
             fields
         });
         crate::sheet::write_csv(&headers, rows, self.bom)
-    }
-}
-
-fn same_number(left: &str, right: &str, format: Format) -> bool {
-    if left.trim().is_empty() {
-        return false;
-    }
-    match format {
-        Format::Decimal => left.trim().parse::<u32>().ok() == right.parse::<u32>().ok(),
-        Format::Hex => left
-            .trim()
-            .trim_start_matches('0')
-            .eq_ignore_ascii_case(right.trim_start_matches('0')),
     }
 }
 

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Verus proof that a card someone else in the batch already has is always
+  refused, however a spreadsheet writes its number.
+
 ## [0.7.2] - 2027-01-01
 
 ### Added

@@ -449,85 +449,96 @@ const NAME_RULE: &str =
 
 verus! {
 
-spec fn canonical(digits: Seq<u8>) -> bool {
-    digits.len() > 0 && digits[0] != 48
-        && forall|i: int| 0 <= i < digits.len() ==> 48 <= #[trigger] digits[i] <= 57
+pub(crate) open spec fn all_digits(text: Seq<char>) -> bool {
+    text.len() > 0 && forall|i: int| 0 <= i < text.len() ==> '0' <= #[trigger] text[i] <= '9'
 }
 
-spec fn decimal(digits: Seq<u8>) -> int
+pub(crate) open spec fn decimal(digits: Seq<char>) -> int
     decreases digits.len(),
 {
     if digits.len() == 0 { 0 }
-    else { decimal(digits.drop_last()) * 10 + (digits.last() - 48) }
+    else { decimal(digits.drop_last()) * 10 + (digits.last() as int - '0' as int) }
 }
 
-/// The ID these ASCII digits write, if they are the one way to write it.
-fn user_id(digits: &[u8]) -> (out: Option<i32>)
+/// The number these ASCII digits write.
+pub(crate) fn number(digits: &[char]) -> (out: Option<u32>)
     ensures
         match out {
-            Some(id) => canonical(digits@) && id == decimal(digits@),
-            None => !canonical(digits@) || decimal(digits@) > i32::MAX,
+            Some(n) => all_digits(digits@) && n == decimal(digits@),
+            None => !all_digits(digits@) || decimal(digits@) > u32::MAX,
         },
 {
-    if digits.is_empty() || digits[0] == b'0' { return None; }
-    let mut id = 0i32;
+    if digits.is_empty() { return None; }
+    let mut n = 0u32;
     let mut i = 0;
     while i < digits.len()
         invariant
-            i <= digits.len(), digits.len() > 0, digits@[0] != 48, id >= 0,
-            id == decimal(digits@.take(i as int)),
-            forall|j: int| 0 <= j < i ==> 48 <= #[trigger] digits@[j] <= 57,
+            i <= digits.len(), digits.len() > 0,
+            n == decimal(digits@.take(i as int)),
+            forall|j: int| 0 <= j < i ==> '0' <= #[trigger] digits@[j] <= '9',
         decreases digits.len() - i,
     {
-        let digit = digits[i].wrapping_sub(b'0');
+        let digit = (digits[i] as u32).wrapping_sub('0' as u32);
         if digit > 9 { return None; }
         proof {
             assert(digits@.take(i + 1).drop_last() =~= digits@.take(i as int));
-            if canonical(digits@) { decimal_grows(digits@, i + 1); }
+            if all_digits(digits@) { decimal_grows(digits@, i + 1); }
         }
-        let next = id as i64 * 10 + digit as i64;
-        if next > i32::MAX as i64 { return None; }
-        id = next as i32;
+        let next = n as u64 * 10 + digit as u64;
+        if next > u32::MAX as u64 { return None; }
+        n = next as u32;
         i += 1;
     }
     proof { assert(digits@.take(digits.len() as int) =~= digits@); }
-    Some(id)
+    Some(n)
+}
+
+/// The ID these digits write, if they are the one way to write it.
+fn user_id(digits: &[char]) -> (out: Option<i32>)
+    ensures
+        match out {
+            Some(id) => all_digits(digits@) && digits@[0] != '0' && id == decimal(digits@),
+            None => !all_digits(digits@) || digits@[0] == '0' || decimal(digits@) > i32::MAX,
+        },
+{
+    if digits.is_empty() || digits[0] == '0' { return None; }
+    let n = number(digits)?;
+    if n <= i32::MAX as u32 { Some(n as i32) } else { None }
 }
 
 /// More digits never make a smaller number, so the loop may stop early.
-proof fn decimal_grows(digits: Seq<u8>, n: int)
-    requires canonical(digits), 0 <= n <= digits.len(),
+proof fn decimal_grows(digits: Seq<char>, n: int)
+    requires all_digits(digits), 0 <= n <= digits.len(),
     ensures 0 <= decimal(digits.take(n)) <= decimal(digits),
-    decreases digits.len() - n, n,
+    decreases digits.len() - n,
 {
+    decimal_nonnegative(digits.take(n));
     if n < digits.len() {
         decimal_grows(digits, n + 1);
         assert(digits.take(n + 1).drop_last() =~= digits.take(n));
-        decimal_nonnegative(digits.take(n));
     } else {
         assert(digits.take(n) =~= digits);
-        decimal_nonnegative(digits);
     }
 }
 
-proof fn decimal_nonnegative(digits: Seq<u8>)
-    requires forall|i: int| 0 <= i < digits.len() ==> 48 <= #[trigger] digits[i] <= 57,
-    ensures decimal(digits) >= 0, digits.len() > 0 && digits[0] != 48 ==> decimal(digits) > 0,
+proof fn decimal_nonnegative(digits: Seq<char>)
+    requires digits.len() > 0 ==> all_digits(digits),
+    ensures decimal(digits) >= 0, digits.len() > 0 && digits[0] != '0' ==> decimal(digits) > 0,
     decreases digits.len(),
 {
     if digits.len() > 0 { decimal_nonnegative(digits.drop_last()); }
 }
 
 /// Two different names never mean the same person.
-proof fn a_user_id_has_one_name(a: Seq<u8>, b: Seq<u8>)
-    requires canonical(a), canonical(b), decimal(a) == decimal(b),
+proof fn a_user_id_has_one_name(a: Seq<char>, b: Seq<char>)
+    requires all_digits(a), all_digits(b), a[0] != '0', b[0] != '0', decimal(a) == decimal(b),
     ensures a == b,
     decreases a.len(),
 {
     let (x, y) = (a.drop_last(), b.drop_last());
     decimal_nonnegative(x);
     decimal_nonnegative(y);
-    assert(decimal(x) == decimal(y) && a.last() == b.last());
+    assert(decimal(x) == decimal(y) && a.last() as int == b.last() as int);
     if x.len() > 0 && y.len() > 0 { a_user_id_has_one_name(x, y); }
     assert(x =~= y);
     assert(a =~= x.push(a.last()));
@@ -542,7 +553,8 @@ proof fn a_user_id_has_one_name(a: Seq<u8>, b: Seq<u8>)
 /// whether the browser can decode the contents is found out when reading it.
 pub fn portrait_user_id(filename: &str) -> Result<i32, String> {
     let (stem, _) = filename.rsplit_once('.').ok_or(NAME_RULE)?;
-    user_id(stem.as_bytes()).ok_or_else(|| NAME_RULE.into())
+    let digits: Vec<char> = stem.chars().collect();
+    user_id(&digits).ok_or_else(|| NAME_RULE.into())
 }
 
 /// Whether the file can go to Net2 exactly as it is; anything else is
