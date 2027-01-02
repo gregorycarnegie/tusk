@@ -1858,6 +1858,7 @@ def designing_a_net2_card(b: Browser):
     parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True))
     root = ET.fromstring(raw, parser)
     extension = root.find("{urn:net2:vendor}Extension")
+    assert extension is not None, "Exported badge is missing its extension"
     assert extension.attrib["{urn:net2:vendor}Value"] == 'Keep\tthis\r\n"&'
     assert (
         extension[0].tag is ET.Comment and extension[0].text == "literal <!DOCTYPE text"
@@ -1866,8 +1867,8 @@ def designing_a_net2_card(b: Browser):
         extension[1].tag is ET.ProcessingInstruction
         and extension[1].text == "vendor keep"
     )
-    assert extension.find("{urn:net2:payload}Payload/text").text == "A < B & C"
-    assert extension.find("{urn:net2:detail}Detail").text == "Line\rbreak"
+    assert extension.findtext("{urn:net2:payload}Payload/text") == "A < B & C"
+    assert extension.findtext("{urn:net2:detail}Detail") == "Line\rbreak"
     assert "<![CDATA[A < B & C]]>" in raw.decode("utf-16")
     display_items = root.find("DisplayItems")
     assert display_items is not None, "Exported badge is missing DisplayItems"
@@ -1884,7 +1885,7 @@ def designing_a_net2_card(b: Browser):
     assert float(properties[3]["LocationX"]) > 5 and float(properties[3]["Width"]) == 60
     assert abs(float(properties[3]["Height"]) - 12) < 0.001
     asset = root.find("./Images/Image")
-    assert asset is not None, "Exported badge is missing its image"
+    assert asset is not None and asset.text, "Exported badge is missing its image"
     # Net2 rehashes imported images, so the PNG goes out as a TIFF that keeps its ID.
     assert asset.attrib["Id"] == properties[4]["ImageId"]
     assert asset.attrib["Id"] == net2_id(
@@ -2016,7 +2017,7 @@ def designing_net2_photo_corners(b: Browser):
         assert tuple(float(props[key]) for key in axes) == bounds
         assert props["ImageFill"] == "Stretch" and props["Locked"] == "True"
         asset = assets[props["ImageId"]]
-        name = asset.get("Name")
+        name = asset.attrib["Name"]
         assert props["Text"] == name == f"Tusk corners chamfered 3.25 #40516a {corner}"
         assert asset.text is not None, f"Missing GIF data for {name}"
         gif = base64.b64decode(asset.text)
@@ -2195,7 +2196,7 @@ def exporting_native_net2_shapes(b: Browser):
     raw = b.download_path("native-shapes.xml").read_bytes()
     result = ET.fromstring(raw)
     fields = [
-        {p.get("name"): p.get("value") for p in layer}
+        {p.attrib["name"]: p.attrib["value"] for p in layer}
         for layer in result.findall("./DisplayItems/DisplayItem")
     ]
     # No image ID is Net2's colour mode; BackColour 0 keeps it to one colour.
@@ -2325,7 +2326,7 @@ def exporting_editable_card_artwork(b: Browser):
     assert [
         image.get("TuskSourceFormat") for image in model.findall("./Images/Image")
     ] == ["image/svg+xml", "image/webp"]
-    assert base64.b64decode(model.find("./Images/Image").text).decode() == svg
+    assert base64.b64decode(model.findtext("./Images/Image", "")).decode() == svg
 
     b.click("designer-new")
     b.wait("$('designer-layers').children.length === 1")
@@ -2346,13 +2347,13 @@ def exporting_editable_card_artwork(b: Browser):
         not any(key.startswith("Tusk") for key in node.attrib) for node in result.iter()
     )
     layers = result.findall("./DisplayItems/DisplayItem")
-    assert [layer.get("ItemType").rsplit(".", 1)[1] for layer in layers] == [
+    assert [layer.attrib["ItemType"].rsplit(".", 1)[1] for layer in layers] == [
         "CardItem",
         *["ImageItem"] * 5,
         "ContentTextItem",
         "ContentImageItem",
     ]
-    fields = [{p.get("name"): p.get("value") for p in layer} for layer in layers]
+    fields = [{p.attrib["name"]: p.attrib["value"] for p in layer} for layer in layers]
     assert float(fields[2]["LocationX"]) == 18
     svg_bounds = [
         round(float(fields[3][key]), 5)
@@ -2365,10 +2366,11 @@ def exporting_editable_card_artwork(b: Browser):
     )
     assert fields[-1]["LiveField"] == "ImageData"
     nodes = result.findall("./Images/Image")
-    images = {image.get("Id"): image.text for image in nodes}
+    images = {image.attrib["Id"]: image.text or "" for image in nodes}
     assert len(images) == 5
     assert all(
-        image.get("Id") == net2_id(base64.b64decode(image.text), image.get("Name"))
+        image.attrib["Id"]
+        == net2_id(base64.b64decode(image.text or ""), image.attrib["Name"])
         for image in nodes
     )
     assert pixels(images[fields[0]["ImageId"]], [[0.01, 0.01], [0.03, 0.01]]) == [
@@ -2412,7 +2414,7 @@ def exporting_editable_card_artwork(b: Browser):
     kept = {image.get("Id"): image.text for image in plain.findall("./Images/Image")}
     assert all(kept.get(id) == data for id, data in sources.items())
     plain_ids = [
-        {p.get("name"): p.get("value") for p in layer}.get("ImageId")
+        {p.attrib["name"]: p.attrib["value"] for p in layer}.get("ImageId")
         for layer in plain.findall("./DisplayItems/DisplayItem")
     ]
     assert set(sources) <= set(plain_ids)
@@ -2493,7 +2495,7 @@ def designing_fractals_and_radial_repeats(b: Browser):
         not any(key.startswith("Tusk") for key in node.attrib) for node in model.iter()
     )
     layers = model.findall("./DisplayItems/DisplayItem")[1:]
-    fields = [{p.get("name"): p.get("value") for p in layer} for layer in layers]
+    fields = [{p.attrib["name"]: p.attrib["value"] for p in layer} for layer in layers]
     assert [
         (round(float(p["LocationX"]), 5), round(float(p["LocationY"]), 5))
         for p in fields
@@ -2503,7 +2505,9 @@ def designing_fractals_and_radial_repeats(b: Browser):
         (25, 15),
         (35, 5),
     ]
-    images = {node.get("Id"): node.text for node in model.findall("./Images/Image")}
+    images = {
+        node.attrib["Id"]: node.text or "" for node in model.findall("./Images/Image")
+    }
     assert [
         rgba[3]
         for rgba in tiff_at(images[fields[0]["ImageId"]], [[0.5, 0.025], [0.5, 0.5]])
